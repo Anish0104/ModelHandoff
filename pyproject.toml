@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "modelhandoff"
+version = "0.0.1"
+description = "Milestone 1: does reusing an old model's failures cut the training examples a new model needs?"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pyyaml", "torch", "transformers>=4.48"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/modelhandoff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

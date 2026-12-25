@@ -1,0 +1,81 @@
+# Decisions
+
+Rules for the Banking77 carry-over test. Everything down to "Added later" was fixed on Dec 25, 2026, before any model was trained and before any test score was seen.
+
+## Question
+
+When moving from small model A to a newer model B, does reusing A's failures cut the training examples needed by at least 30%?
+
+## Data
+
+| Set | Examples | Per intent |
+|---|---|---|
+| Locked test (published) | 3,080 | 40 |
+| Tuning | 770 | 10 |
+| Pool 1, trains A | 770 | 10 |
+| Pool 2, source of failures and B's training data | 7,274 | 12 to 157 |
+
+- **Duplicates are removed before splitting.** Otherwise copies could land on both sides of a split. This is a small change to CLAUDE.md's order, which says to carve out the tuning set first.
+- **Near-duplicate** means at least 0.7 Jaccard overlap between the sets of 3-, 4- and 5-letter chunks of the normalized text. A cutoff of 0.6 would have left one intent with only 23 examples.
+- **The test file is never changed.** Matching rows are removed from the training side.
+- **Pool 1 is small on purpose.** A well-trained A would make too few mistakes to study. A is therefore a modest model, and the results must say so.
+- **Labels are used as published.** A [2022 paper](https://aclanthology.org/2022.insights-1.19) flagged up to 14% of the training labels as possibly wrong. A's failures will contain extra mislabeled examples. Real logs are messy too, so this is reported as a limit, not cleaned.
+
+## Models
+
+| | A (old) | B (newer) |
+|---|---|---|
+| Model | `google-bert/bert-base-uncased` | `answerdotai/ModernBERT-base` |
+| Released | 2018 | December 2024 |
+| Parameters | 110M | 150M |
+| License | Apache 2.0 | Apache 2.0 |
+
+They are close in size, so the comparison isn't just "a bigger model wins."
+
+## Arms and sizes
+
+- **Random:** examples drawn at random from pool 2.
+- **Blend:** 25%, 50% or 75% of the examples drawn from A's failures, the rest drawn at random from all of pool 2.
+- **Sizes:** 336, 480, 686, 980 and 1,400. Each is 30% smaller than the next (rounded down), so a 30% saving can be read directly without fitting a curve.
+- **Seeds:** 0, 1 and 2. For one seed, smaller sets sit inside larger ones and the arms share random examples. This removes some luck from the comparison.
+- **If A makes too few mistakes** for the largest 75% blend in any seed, the top size drops for every arm to the largest multiple of 100 that fits. The other sizes follow by the same 0.7 steps. Failures are never repeated.
+- **Training is the same for every B run:** 20 epochs, batch size 16, no early stopping. B's learning rate is picked on random data, which can only favor the arm we are trying to beat.
+
+## Choices made on the tuning set
+
+- **Blend:** highest mean accuracy over every size except the largest, and all seeds. Ties go to 50%, then to the smaller share.
+- **Reference size:** the size where the random arm has its highest mean accuracy. Ties go to the smaller size.
+
+## Verdict, from one scoring of the test set
+
+- **Target:** the random arm's mean accuracy at the reference size.
+- **n\*:** the smallest size where the chosen blend's mean accuracy reaches the target.
+- **Saving:** 1 − n\* / reference size, or "not reached."
+
+| Verdict | Rule |
+|---|---|
+| Pass | Saving is at least 30%, no group gets worse, and the blend at n\* matches or beats random at the reference size in every seed |
+| Inconclusive | Same, but at least one seed falls short |
+| Fail | Saving under 30%, target not reached, or a group gets worse |
+
+"Score it once" means one batch, after all choices are frozen: A, random at every size, and the chosen blend at every size.
+
+## Important groups
+
+- **Card safety and fraud** and **refunds and wrong charges:** 8 intents each, listed in `configs/banking77.yaml`. Mistakes here cost customers the most.
+- **A's weakest:** the 10 intents with A's highest error rate on pool 2, averaged over seeds.
+- **Ordinary requests:** the other 67 intents. This checks that training on failures doesn't hurt normal requests.
+
+**"Gets worse"** means the blend at n\* is more than 3 points below random at the reference size, averaged over seeds. With about 320 questions in a group, 1 to 2 points can be luck.
+
+Single intents are reported but don't decide the verdict. Each has only 40 test questions, so one answer moves its score by 2.5 points.
+
+## Limits to state with any result
+
+- It applies up to 1,400 training examples, on one dataset and one pair of models.
+- Finding A's failures needs labels for all of pool 2. A saving in training examples is not a saving in labeling.
+- Three seeds is few. With no real difference, all three would still favor the blend about 1 time in 8.
+
+## Added later
+
+Nothing yet.
