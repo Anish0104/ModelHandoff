@@ -1,9 +1,10 @@
 """Remove repeated and nearly repeated questions from the training data."""
 
-import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+
+import numpy as np
 
 from modelhandoff.data import Example
 
@@ -24,32 +25,30 @@ def overlap(a: frozenset[str], b: frozenset[str]) -> float:
     return len(a & b) / len(a | b) if a or b else 1.0
 
 
-class Index:
-    """Finds whether a close match has already been added, without comparing every pair.
+def close_matches(
+    queries: list[frozenset[str]], items: list[frozenset[str]], threshold: float
+) -> list[np.ndarray]:
+    """For each query, the positions of every item whose overlap reaches the threshold.
 
-    To reach the threshold, two items must share at least `threshold` of the new item's
-    chunks. So a match always shares one of any `len - needed + 1` of them. Looking up
-    only that many, rarest first, is fast and misses nothing.
+    A lookup from chunk to items gives the shared-chunk counts directly, so there is
+    no need to compare every pair of sets.
     """
-
-    def __init__(self, threshold: float):
-        self.threshold = threshold
-        self.items: list[frozenset[str]] = []
-        self.by_chunk: dict[str, list[int]] = defaultdict(list)
-
-    def add(self, item: frozenset[str]) -> None:
+    positions: dict[str, list[int]] = defaultdict(list)
+    for i, item in enumerate(items):
         for chunk in item:
-            self.by_chunk[chunk].append(len(self.items))
-        self.items.append(item)
+            positions[chunk].append(i)
+    lookup = {chunk: np.array(found) for chunk, found in positions.items()}
+    sizes = np.array([len(item) for item in items])
 
-    def has_match(self, item: frozenset[str]) -> bool:
-        # The small allowance keeps float rounding from ever skipping a match.
-        needed = math.ceil(self.threshold * len(item) - 1e-9)
-        rarest = sorted(item, key=lambda chunk: len(self.by_chunk.get(chunk, ())))
-        candidates: set[int] = set()
-        for chunk in rarest[: len(item) - needed + 1]:
-            candidates.update(self.by_chunk.get(chunk, ()))
-        return any(overlap(item, self.items[i]) >= self.threshold for i in candidates)
+    matches = []
+    for query in queries:
+        found = [lookup[chunk] for chunk in query if chunk in lookup]
+        if not found:
+            matches.append(np.array([], dtype=int))
+            continue
+        shared = np.bincount(np.concatenate(found), minlength=len(items))
+        matches.append(np.flatnonzero(shared / (len(query) + sizes - shared) >= threshold))
+    return matches
 
 
 @dataclass(frozen=True)
@@ -67,18 +66,17 @@ def clean(train: list[Example], test_texts: list[str], threshold: float) -> Clea
         labels[normalize(example.text)].add(example.label)
     consistent = [e for e in train if len(labels[normalize(e.text)]) == 1]
 
-    test_index = Index(threshold)
-    for text in test_texts:
-        test_index.add(chunks(text))
-    unseen = [e for e in consistent if not test_index.has_match(chunks(e.text))]
+    test_matches = close_matches(
+        [chunks(e.text) for e in consistent], [chunks(t) for t in test_texts], threshold
+    )
+    unseen = [e for e, found in zip(consistent, test_matches) if len(found) == 0]
 
-    train_index = Index(threshold)
-    kept: list[Example] = []
-    for example in unseen:
-        item = chunks(example.text)
-        if not train_index.has_match(item):
-            train_index.add(item)
-            kept.append(example)
+    # Keep a question unless it matches an earlier one that was itself kept.
+    unseen_chunks = [chunks(e.text) for e in unseen]
+    is_kept = np.zeros(len(unseen), dtype=bool)
+    for i, found in enumerate(close_matches(unseen_chunks, unseen_chunks, threshold)):
+        is_kept[i] = not is_kept[found[found < i]].any()
+    kept = [e for e, keep in zip(unseen, is_kept) if keep]
 
     return CleanResult(
         kept=kept,

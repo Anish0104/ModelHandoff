@@ -1,5 +1,5 @@
 from modelhandoff.data import Example, sha256
-from modelhandoff.dedup import chunks, clean, normalize, overlap
+from modelhandoff.dedup import chunks, clean, close_matches, normalize, overlap
 
 
 def examples(*rows):
@@ -13,6 +13,13 @@ def test_normalize():
 def test_overlap_by_hand():
     assert overlap(frozenset("abc"), frozenset("bcd")) == 0.5
     assert overlap(chunks("Top up?"), chunks("top up")) == 1.0
+
+
+def test_close_matches_agrees_with_direct_comparison(train):
+    items = [chunks(e.text) for e in train[:400]]
+    found = close_matches(items, items, 0.5)
+    for i, item in enumerate(items):
+        assert found[i].tolist() == [j for j, o in enumerate(items) if overlap(item, o) >= 0.5]
 
 
 def test_planted_copies_are_removed():
@@ -42,7 +49,7 @@ def test_real_counts(cleaned):
 
 
 def test_no_close_match_to_the_test_set_remains(cleaned, test_texts):
-    """Slow, direct check that doesn't use the index the cleaning step relies on."""
+    """Slow, direct check that doesn't use the lookup the cleaning step relies on."""
     test_chunks = [chunks(t) for t in test_texts]
     for example in cleaned.kept[::20]:
         item = chunks(example.text)
