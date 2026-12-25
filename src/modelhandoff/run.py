@@ -32,7 +32,7 @@ import numpy
 import torch
 import yaml
 
-from modelhandoff import data, dedup, environment, sampler, scoring, splits, train
+from modelhandoff import backup, data, dedup, environment, sampler, scoring, splits, train
 from modelhandoff.data import Example, Question
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +46,7 @@ class Context:
     raw_data: Path = ROOT / "data/raw"
     device: str = "cpu"
     smoke: bool = False
+    backup: str | None = None  # a private Kaggle dataset, such as "name/modelhandoff-results"
 
 
 # ---------- files ----------
@@ -66,11 +67,27 @@ def read_json(path: Path, made_by: str) -> dict:
 
 
 def code_version() -> str:
+    """The git commit. A copy made for Kaggle has no git history, so it carries a file instead."""
+    note = ROOT / "CODE_VERSION"
+    if note.exists():
+        return note.read_text().strip()
+
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 
     changed = git("status", "--porcelain", "--", "src", "configs")
     return (git("rev-parse", "HEAD") or "unknown") + (" with uncommitted changes" if changed else "")
+
+
+def training_code() -> str:
+    """Hash of the code that decides what B trains on and how."""
+    folder = Path(__file__).parent
+    return data.sha256(b"".join((folder / f).read_bytes() for f in ("train.py", "sampler.py")))
+
+
+def back_up(ctx: Context) -> None:
+    if ctx.backup:
+        backup.save(ctx.results, ctx.backup)
 
 
 # ---------- data ----------
@@ -87,7 +104,7 @@ def prepare(ctx: Context) -> None:
         cleaned.kept, d["tuning_per_intent"], d["pool1_per_intent"], d["split_seed"]
     )
     parts = {"tuning": made.tuning, "pool1": made.pool1, "pool2": made.pool2}
-    write_json(ctx.results / "splits.json", {
+    made_now = {
         "data": d,
         "removed": {
             "same_text_different_labels": cleaned.conflicting_labels,
@@ -96,7 +113,11 @@ def prepare(ctx: Context) -> None:
         },
         "sizes": {name: len(part) for name, part in parts.items()},
         "ids": {name: [e.id for e in part] for name, part in parts.items()},
-    })
+    }
+    path = ctx.results / "splits.json"
+    if path.exists() and json.loads(path.read_text()) != made_now:
+        raise SystemExit("New splits would differ from the saved ones, which runs may already use")
+    write_json(path, made_now)
     print("Split sizes:", {name: len(part) for name, part in parts.items()})
 
 
@@ -152,15 +173,30 @@ def accuracy(answers: dict[str, str], examples: list[Example]) -> float:
     return sum(answers[e.id] == e.label for e in examples) / len(examples)
 
 
-def check_same_environment(ctx: Context, here: dict) -> None:
-    """Every run of model B must use the same versions, GPU and platform."""
+def check_same_setup(ctx: Context, new: dict) -> None:
+    """Every run of model B must match the others in machine, versions, code and settings.
+
+    `new` may hold only some of these. Learning rates are compared outside the pilot,
+    which tries several on purpose.
+    """
     for path in sorted((ctx.results / "runs").glob("*.json")):
         earlier = json.loads(path.read_text())
-        if earlier["model_key"] == "b" and earlier["environment"] != here:
-            changed = {k: (earlier["environment"].get(k), here[k])
-                       for k in here if earlier["environment"].get(k) != here[k]}
-            raise SystemExit(f"Stopped: this machine differs from the one that made {path.stem}. "
-                             f"Then and now: {changed}")
+        if earlier["model_key"] != "b":
+            continue
+        compared = ["environment", "training_code", "model", "training", "data_hashes"]
+        if earlier["stage"] == new.get("stage") == "train-b":
+            compared.append("learning_rate")
+        for key in compared:
+            if key in new and new[key] != earlier[key]:
+                raise SystemExit(f"Stopped: {key} differs from the run {path.stem}.\n"
+                                 f"Then: {earlier[key]}\nNow:  {new[key]}")
+
+
+def check_finished_run(saved: dict, expected: dict) -> None:
+    """A finished run may be reused only if it was made the way this one would be."""
+    for key, value in expected.items():
+        if saved[key] != value:
+            raise SystemExit(f"Stopped: the finished run {saved['name']} was made with a different {key}")
 
 
 def run_name(share: float, size: int, seed: int) -> str:
@@ -181,18 +217,9 @@ def run_once(
 ) -> dict:
     """Train one model, save its settings and answers, and return the saved record."""
     path = ctx.results / "runs" / f"{name}.json"
-    if path.exists():
-        print(f"{name}: already done")
-        return json.loads(path.read_text())
-
-    here = environment.describe()
-    if not ctx.smoke and environment.problems(here):
-        raise SystemExit("\n".join(["This machine can't do real runs:", *environment.problems(here)]))
-    if model_key == "b":
-        check_same_environment(ctx, here)
-    model_settings = ctx.config["models"][model_key]
     settings = ctx.config["training"]
-    record = {
+    model_settings = ctx.config["models"][model_key]
+    plan = {
         "name": name,
         "model_key": model_key,
         "model": model_settings,
@@ -203,11 +230,26 @@ def run_once(
         "examples": len(examples),
         "intents_seen": len({e.label for e in examples}),
         **notes,
+        "smoke": ctx.smoke,
+        "training_ids": [e.id for e in examples],
+    }
+    if path.exists():
+        saved = json.loads(path.read_text())
+        check_finished_run(saved, plan)
+        print(f"{name}: already done")
+        return saved
+
+    here = environment.describe()
+    if not ctx.smoke and environment.problems(here):
+        raise SystemExit("\n".join(["This machine can't do real runs:", *environment.problems(here)]))
+    record = plan | {
         "code": code_version(),
+        "training_code": training_code(),
         "device": ctx.device,
         "environment": here,
-        "smoke": ctx.smoke,
     }
+    if model_key == "b":
+        check_same_setup(ctx, record)
     started = time.time()
     try:
         tokenizer = train.load_tokenizer(model_settings)
@@ -217,7 +259,8 @@ def run_once(
         )
         record["status"] = "diverged" if trained.diverged else "finished"
         record |= {
-            "steps": trained.steps, "training_seconds": round(trained.seconds, 1),
+            "steps": trained.steps, "skipped_steps": trained.skipped_steps,
+            "training_seconds": round(trained.seconds, 1),
             # JSON has no way to write "not a number", so a broken loss is saved as null.
             "first_loss": trained.first_loss if math.isfinite(trained.first_loss) else None,
             "last_loss": trained.last_loss if math.isfinite(trained.last_loss) else None,
@@ -237,10 +280,14 @@ def run_once(
         # A crash has no score, so it may be retried, but the crash itself stays on record.
         record |= {"status": "crashed", "error": traceback.format_exc()}
         write_json(ctx.results / "crashes" / f"{name}-{int(time.time())}.json", record)
+        try:
+            back_up(ctx)
+        except SystemExit as failed:
+            print(failed)  # the crash itself matters more
         raise
     record["total_seconds"] = round(time.time() - started, 1)
-    record["training_ids"] = [e.id for e in examples]
     write_json(path, record)
+    back_up(ctx)
     print(f"{name}: {record['status']}, tuning {record['accuracy']['tuning']:.4f}, "
           f"{record['steps']} steps, {record['total_seconds']}s", flush=True)
     del trained
@@ -257,13 +304,20 @@ def all_intents(parts: splits.Splits) -> list[str]:
 # ---------- stages ----------
 
 
-def check(ctx: Context) -> None:
+def check(ctx: Context, create_backup: bool = False) -> None:
     """Say what this machine has, and stop if real runs aren't allowed on it."""
     here = environment.describe()
     print(json.dumps(here, indent=1))
     if environment.problems(here):
         raise SystemExit("\n".join(["This machine can't do real runs:", *environment.problems(here)]))
-    check_same_environment(ctx, here)
+    if ctx.backup:
+        added = backup.restore(ctx.results, ctx.backup, may_be_new=create_backup)
+        print("No backup yet, so making one" if added is None else f"Restored {added} files")
+    check_same_setup(ctx, {"environment": here, "training_code": training_code()})
+    if ctx.backup:
+        write_json(ctx.results / "machine_check.json", here)
+        back_up(ctx)  # proves that saving works before any time is spent training
+        print("Backup works")
     print("This machine can do real runs")
 
 
@@ -286,6 +340,7 @@ def pilot(ctx: Context) -> None:
         chosen[key] = min(scores, key=lambda rate: (-scores[rate], rate))
         print(f"Model {key.upper()}: tuning accuracy by learning rate {scores}, chose {chosen[key]}")
     write_json(ctx.results / "learning_rates.json", chosen)
+    back_up(ctx)
 
 
 def learning_rate(ctx: Context, key: str) -> float:
@@ -335,6 +390,7 @@ def train_a(ctx: Context) -> None:
         "failure_ids": failures,
         "review_ids": review_sample(failures[seeds(ctx)[0]]),
     })
+    back_up(ctx)
     print(f"A's failures per seed: { {s: len(f) for s, f in failures.items()} } of {len(pool2_ids)}")
     print(f"Training sizes for B: {sizes}")
     show_failures(ctx)
@@ -367,9 +423,12 @@ def train_b(ctx: Context, top_size: int, only_seeds: list[int] | None) -> None:
     found = read_json(ctx.results / "failures.json", "train-a")
     if top_size != found["sizes"][-1]:
         raise SystemExit(f"A's failures support a top size of {found['sizes'][-1]}, not {top_size}")
+    chosen_seeds = seeds(ctx) if only_seeds is None else only_seeds
+    if not chosen_seeds or not set(chosen_seeds) <= set(seeds(ctx)):
+        raise SystemExit(f"Seeds must come from {seeds(ctx)}")
     parts = load_splits(ctx)
     pool2 = {e.id: e for e in parts.pool2}
-    for seed in only_seeds or seeds(ctx):
+    for seed in chosen_seeds:
         failures = found["failure_ids"][str(seed)]
         failure_set = set(failures)
         for size in found["sizes"]:
@@ -423,6 +482,9 @@ def make_choices(ctx: Context) -> dict:
     names = scored_runs(ctx, found["sizes"], shares(ctx))
     for name in names:
         load_answers(ctx, name, "test", test_ids)  # checks that none is missing
+        record = json.loads((ctx.results / "runs" / f"{name}.json").read_text())
+        if record["model_key"] == "b":
+            check_same_setup(ctx, record)  # results may have been merged from several sessions
     v = ctx.config["verdict"]
     weakest = found["weakest_intents"]
     return {
@@ -584,6 +646,8 @@ def make_context(args: argparse.Namespace) -> Context:
         results=ROOT / "results" / config["name"],
         device=args.device or train.pick_device(),
     )
+    if args.backup and not args.smoke:
+        ctx.backup = args.backup
     if args.smoke:
         # A new folder every time, so an old smoke run can't make this one skip work.
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -596,7 +660,7 @@ def make_context(args: argparse.Namespace) -> Context:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    stages = {"check": check, "prepare": prepare, "pilot": pilot, "train-a": train_a,
+    stages = {"check": None, "prepare": prepare, "pilot": pilot, "train-a": train_a,
               "show-failures": show_failures, "train-b": None,
               "freeze": freeze, "score-test": score_test, "report": report}
     parser.add_argument("stage", nargs="?", choices=stages)
@@ -605,13 +669,21 @@ def main() -> None:
     parser.add_argument("--device", choices=["cpu", "cuda"])
     parser.add_argument("--top-size", type=int, help="train-b: the largest size, confirmed by a person")
     parser.add_argument("--seeds", type=int, nargs="*", help="train-b: only these seeds")
+    parser.add_argument("--backup", help="private Kaggle dataset to restore from and save to")
+    parser.add_argument("--create-backup", action="store_true", help="check: allow a new, empty backup")
     args = parser.parse_args()
     if args.smoke == bool(args.stage):
         parser.error("give one stage, or --smoke on its own")
     ctx = make_context(args)
     if args.smoke:
         smoke(ctx)
-    elif args.stage == "train-b":
+        return
+    if args.stage == "check":
+        check(ctx, args.create_backup)
+        return
+    if ctx.backup:
+        print(f"Restored {backup.restore(ctx.results, ctx.backup, may_be_new=False)} files")
+    if args.stage == "train-b":
         if args.top_size is None:
             parser.error("train-b needs --top-size, after checking the failure counts")
         train_b(ctx, args.top_size, args.seeds)

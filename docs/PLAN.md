@@ -184,5 +184,5 @@ Added Dec 25, 2026, before any model was trained. The text above is the plan as 
 **What this changes in the plan above**
 
 - Section 8's saved weights (about 19 GB) are gone. Each run saves its answers instead.
-- `src/modelhandoff/` also has `environment.py`, which checks versions and the GPU.
+- `src/modelhandoff/` also has `environment.py`, which checks versions and the GPU, and `backup.py`, which copies results to a private Kaggle dataset after every run.
 - Between steps 6 and 7, you read the 50 failures and confirm the top size.

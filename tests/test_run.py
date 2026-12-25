@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from modelhandoff import data, environment, run, train
+from modelhandoff import backup, data, environment, run, train
 
 T4 = {
     "platform": "kaggle", "python": "3.13.0", "packages": environment.pinned(),
@@ -44,7 +44,7 @@ def ctx(tmp_path, monkeypatch, config, train_intents):
         rng = random.Random(0)
         return [truth[t] if rng.random() < 0.8 else rng.choice(labels) for t in texts]
 
-    fake = SimpleNamespace(model=None, steps=1, seconds=0.0, first_loss=1.0, last_loss=0.5, diverged=False)
+    fake = SimpleNamespace(model=None, steps=1, skipped_steps=0, seconds=0.0, first_loss=1.0, last_loss=0.5, diverged=False)
     monkeypatch.setattr(train, "train", lambda *args: fake)
     monkeypatch.setattr(train, "predict", fake_predict)
     monkeypatch.setattr(train, "load_tokenizer", lambda model: None)
@@ -190,7 +190,7 @@ def test_top_size_must_match_the_failure_check(after_a):
 def test_model_b_stops_when_the_machine_changes(after_a, monkeypatch, change):
     monkeypatch.setattr(environment, "describe", lambda: copy.deepcopy(T4) | change)
     monkeypatch.setattr(environment, "problems", lambda found: [])
-    with pytest.raises(SystemExit, match="differs from the one that made"):
+    with pytest.raises(SystemExit, match="environment differs from the run"):
         run.train_b(after_a, 100, None)
 
 
@@ -230,3 +230,122 @@ def test_crash_is_recorded(ctx, monkeypatch):
     crash = next((ctx.results / "crashes").glob("*.json"))
     assert "out of memory" in json.loads(crash.read_text())["error"]
     assert runs(ctx) == []
+
+
+# ---------- resuming ----------
+
+
+def change_rate(ctx):
+    edit(ctx.results / "learning_rates.json", lambda r: r.update(b=0.5))
+
+
+def change_epochs(ctx):
+    ctx.config["training"]["epochs"] = 3
+
+
+def change_failures(ctx):
+    edit(ctx.results / "failures.json", lambda r: r["failure_ids"]["0"].reverse() or r["failure_ids"]
+         .update({"0": r["failure_ids"]["0"][:-20]}))
+
+
+@pytest.mark.parametrize("change, message", [
+    (change_rate, "different learning_rate"),
+    (change_epochs, "different training"),
+    (change_failures, "different (training_ids|failures_in_total)"),
+])
+def test_finished_runs_are_reused_only_if_nothing_changed(trained, change, message):
+    run.train_b(trained, 100, None)  # nothing changed, so everything is skipped
+    change(trained)
+    with pytest.raises(SystemExit, match=message):
+        run.train_b(trained, 100, None)
+
+
+def test_splits_are_never_replaced_by_different_ones(ctx):
+    run.prepare(ctx)
+    before = (ctx.results / "splits.json").read_text()
+    run.prepare(ctx)
+    ctx.config["data"]["split_seed"] += 1
+    with pytest.raises(SystemExit, match="would differ from the saved ones"):
+        run.prepare(ctx)
+    assert (ctx.results / "splits.json").read_text() == before
+
+
+@pytest.mark.parametrize("part", ["training_code", "learning_rate"])
+def test_new_b_runs_must_match_earlier_ones(after_a, monkeypatch, part):
+    """Seed 0 is finished. Then the code or the rate changes before seed 1 starts."""
+    run.train_b(after_a, 100, [0])
+    if part == "training_code":
+        monkeypatch.setattr(run, "training_code", lambda: "edited")
+    else:
+        change_rate(after_a)
+    done = len(runs(after_a))
+    with pytest.raises(SystemExit, match=f"{part} differs from the run"):
+        run.train_b(after_a, 100, [1])
+    assert len(runs(after_a)) == done
+
+
+def test_freeze_rejects_results_merged_from_two_machines(trained):
+    edit(trained.results / "runs/b-random-n70-s1.json",
+         lambda r: r["environment"].update(platform="colab"))
+    with pytest.raises(SystemExit, match="environment differs"):
+        run.freeze(trained)
+
+
+@pytest.mark.parametrize("bad", [[7], []])
+def test_unlisted_seeds_are_refused(after_a, bad):
+    with pytest.raises(SystemExit, match="Seeds must come from"):
+        run.train_b(after_a, 100, bad)
+
+
+def test_code_version_without_git(tmp_path, monkeypatch):
+    monkeypatch.undo()
+    monkeypatch.setattr(run, "ROOT", tmp_path)
+    (tmp_path / "CODE_VERSION").write_text("abc123\n")
+    assert run.code_version() == "abc123"
+
+
+def test_disconnect_loses_at_most_one_run(after_a, monkeypatch, tmp_path):
+    """The session dies while B's 6th run is training. A new machine picks up from the backup."""
+    cloud = tmp_path / "cloud"
+    uploads = []
+
+    def upload(results, handle):
+        cloud.mkdir(exist_ok=True)
+        backup.pack(results, cloud / backup.BUNDLE)
+        uploads.append(handle)
+
+    monkeypatch.setattr(backup, "save", upload)
+    after_a.backup = "me/results"
+    real_predict, calls = train.predict, []
+
+    def dies(*args):
+        calls.append(1)
+        if len(calls) > 10:  # two sets of answers per run, so this is the 6th run
+            raise KeyboardInterrupt
+        return real_predict(*args)
+
+    monkeypatch.setattr(train, "predict", dies)
+    with pytest.raises(KeyboardInterrupt):
+        run.train_b(after_a, 100, None)
+    assert len(uploads) == 5
+
+    monkeypatch.setattr(train, "predict", real_predict)
+    new = run.Context(after_a.config, tmp_path / "new-machine", after_a.raw_data)
+    backup.unpack(cloud / backup.BUNDLE, new.results)
+    assert len([p for p in runs(new) if p.stem.startswith("b-")]) == 5
+    finished = {p.name: p.read_bytes() for p in runs(new)}
+    run.train_b(new, 100, None)
+    assert len(runs(new)) == 69
+    assert all((new.results / "runs" / n).read_bytes() == c for n, c in finished.items())
+
+
+def test_failed_backup_stops_before_the_next_run(after_a, monkeypatch):
+    def fail(results, handle):
+        raise SystemExit("could not be backed up")
+
+    monkeypatch.setattr(backup, "save", fail)
+    after_a.backup = "me/results"
+    before = len(runs(after_a))
+    with pytest.raises(SystemExit, match="could not be backed up"):
+        run.train_b(after_a, 100, None)
+    assert len(runs(after_a)) == before + 1

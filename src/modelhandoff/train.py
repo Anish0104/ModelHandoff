@@ -14,6 +14,7 @@ from transformers import (
 class Trained:
     model: torch.nn.Module
     steps: int
+    skipped_steps: int  # half-precision overflows, where the optimizer did not move
     seconds: float
     first_loss: float
     last_loss: float
@@ -81,6 +82,7 @@ def train(
 
     order_rng = torch.Generator().manual_seed(seed)
     losses: list[float] = []
+    skipped = 0
     started = time.time()
     while len(losses) < total and all(map(math.isfinite, losses[-1:])):
         order = torch.randperm(len(texts), generator=order_rng)
@@ -97,14 +99,17 @@ def train(
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), settings["max_grad_norm"])
+            scale = scaler.get_scale()
             scaler.step(optimizer)
             scaler.update()
+            skipped += scaler.get_scale() < scale  # the scaler lowers its scale after an overflow
             optimizer.zero_grad(set_to_none=True)
             schedule.step()
 
     return Trained(
         model=model.eval(),
         steps=len(losses),
+        skipped_steps=skipped,
         seconds=time.time() - started,
         first_loss=losses[0],
         last_loss=losses[-1],
