@@ -78,4 +78,17 @@ Single intents are reported but don't decide the verdict. Each has only 40 test 
 
 ## Added later
 
-Nothing yet.
+### Dec 25, 2026
+
+No model had been trained and no test score had been seen when these were added. Where they differ from the text above, these apply.
+
+1. **Stricter pass rule.** Two checks are added to the verdict table:
+   - At n\*, the blend must also beat the random arm *at the same size*, in the mean and in all 3 seeds. A tie doesn't count as beating.
+   - The blend must also reach the target at every tested size above n\*.
+
+   If only these new checks fail, the verdict is "inconclusive." The report also gives the random arm's own saving under the same rule: the smallest size where random reaches the target, and any larger sizes that miss it. *Why:* scores wobble, so random might also match its best score with 30% fewer examples. Reuse should get credit only for what it adds.
+2. **A person reads A's failures before B is trained.** After model A trains, the pipeline stops and shows 50 random failures from the first seed: text, published label and A's answer. They are for marking likely label mistakes. Nothing is removed or relabeled.
+3. **No trained weights are kept.** Each run saves its tuning and test answers by question ID. Training code may load test questions but never test labels. Only final scoring loads the labels, once, after the choices are frozen. Test labels are never written to a results file; tables are rebuilt by joining IDs to the downloaded dataset.
+4. **Disclosure about the 0.7 cutoff.** When the near-duplicate cutoff was chosen, sample pairs of test and training questions were viewed, with a flag showing whether their labels matched. So test questions, and a hint of their labels, influenced a data-cleaning choice. No model or score was involved. The cutoff stays at 0.7.
+5. **Exact package versions.** They are pinned in `pyproject.toml` and match Kaggle's published GPU image. Every run records its versions and GPU type. Model B runs stop if either differs from an earlier model B run.
+6. **One machine type.** Real runs use one Kaggle T4 GPU. Colab is only a backup. The two are never mixed within the model B runs.

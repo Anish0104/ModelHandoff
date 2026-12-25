@@ -25,7 +25,7 @@ def train(config, raw_folder):
 
 @pytest.fixture(scope="session")
 def test_texts(config, raw_folder):
-    return data.load_test_texts(config["data"], raw_folder)
+    return [q.text for q in data.load_test_questions(config["data"], raw_folder)]
 
 
 @pytest.fixture(scope="session")

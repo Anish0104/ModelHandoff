@@ -1,8 +1,8 @@
 """Download and read Banking77.
 
-The locked test set has two doors. `load_test_texts` gives the questions only,
-which is all that duplicate removal needs. `load_locked_test` also gives the
-labels, and only the final scoring step may call it.
+The locked test set has two doors. `load_test_questions` gives ids and texts and drops
+the labels; duplicate removal and training use this one. `load_test_labels` gives the
+labels, and refuses to open until the choices are frozen. Only final scoring calls it.
 """
 
 import csv
@@ -18,6 +18,14 @@ class Example:
     id: str
     text: str
     label: str
+
+
+@dataclass(frozen=True)
+class Question:
+    """A test question. It has no label field, so a label can't be passed along by mistake."""
+
+    id: str
+    text: str
 
 
 def sha256(content: bytes) -> str:
@@ -50,12 +58,15 @@ def load_train(data_config: dict, folder: Path) -> list[Example]:
     return read_examples(path, "train")
 
 
-def load_locked_test(data_config: dict, folder: Path) -> list[Example]:
-    """The test set with labels. Only final scoring may call this."""
+def load_test_questions(data_config: dict, folder: Path) -> list[Question]:
+    """Test questions without their labels."""
     path = fetch(data_config["base_url"], "test", data_config["test_sha256"], folder)
-    return read_examples(path, "test")
+    return [Question(e.id, e.text) for e in read_examples(path, "test")]
 
 
-def load_test_texts(data_config: dict, folder: Path) -> list[str]:
-    """Test questions without labels, for removing look-alikes from training data."""
-    return [example.text for example in load_locked_test(data_config, folder)]
+def load_test_labels(data_config: dict, folder: Path, frozen: Path) -> dict[str, str]:
+    """Published label for each test question id. Refuses to open before `frozen` exists."""
+    if not frozen.exists():
+        raise PermissionError("Test labels stay closed until the choices are frozen")
+    path = fetch(data_config["base_url"], "test", data_config["test_sha256"], folder)
+    return {e.id: e.label for e in read_examples(path, "test")}
