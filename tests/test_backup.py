@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from modelhandoff import backup
+from modelhandoff import backup, environment, run
 
 
 class Missing(Exception):
@@ -71,7 +71,7 @@ def test_short_outage_is_retried(kaggle, results):
 
 
 def test_long_outage_stops_the_run(kaggle, results):
-    kaggle.failures = 3
+    kaggle.failures = 6
     with pytest.raises(SystemExit, match="could not be backed up"):
         backup.save(results, "me/r", wait_seconds=0)
 
@@ -102,3 +102,35 @@ def test_unsafe_path_is_refused(tmp_path):
     with pytest.raises(ValueError, match="Unsafe path"):
         backup.unpack(tmp_path / "bad.bundle", tmp_path / "results")
     assert not Path(tmp_path / "outside.json").exists()
+
+
+@pytest.fixture
+def ctx(results, config, monkeypatch):
+    machine = {"platform": "kaggle", "packages": environment.pinned(), "gpus": ["Tesla T4"]}
+    monkeypatch.setattr(environment, "describe", lambda: machine)
+    monkeypatch.setattr(backup.time, "sleep", lambda seconds: None)
+    shutil.rmtree(results / "runs")
+    return run.Context(config, results, backup="me/r")
+
+
+def test_check_creates_reads_and_updates_a_new_backup(kaggle, ctx):
+    run.check(ctx, create_backup=True)
+    assert kaggle.uploads == 2
+
+
+def test_check_stops_if_only_the_first_upload_is_allowed(kaggle, ctx, monkeypatch):
+    first = sys.modules["kagglehub"].dataset_upload
+
+    def once(handle, folder):
+        if kaggle.uploads:
+            raise PermissionError("403")
+        first(handle, folder)
+
+    monkeypatch.setattr(sys.modules["kagglehub"], "dataset_upload", once)
+    with pytest.raises(SystemExit, match="could not be backed up"):
+        run.check(ctx, create_backup=True)
+
+
+def test_later_stages_refuse_a_missing_backup(kaggle, ctx):
+    with pytest.raises(SystemExit, match="could not read the backup"):
+        run.check(ctx, create_backup=False)

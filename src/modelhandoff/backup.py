@@ -43,7 +43,7 @@ def unpack(bundle: Path, results: Path) -> int:
     return added
 
 
-def save(results: Path, handle: str, attempts: int = 3, wait_seconds: float = 20) -> None:
+def save(results: Path, handle: str, attempts: int = 6, wait_seconds: float = 30) -> None:
     """Upload everything so far. If it keeps failing, stop: going on would risk more than one run."""
     import kagglehub  # already on Kaggle; not needed on a laptop
 

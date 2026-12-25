@@ -312,12 +312,20 @@ def check(ctx: Context, create_backup: bool = False) -> None:
         raise SystemExit("\n".join(["This machine can't do real runs:", *environment.problems(here)]))
     if ctx.backup:
         added = backup.restore(ctx.results, ctx.backup, may_be_new=create_backup)
-        print("No backup yet, so making one" if added is None else f"Restored {added} files")
+        if added is None:
+            print("No backup yet, so making one", flush=True)
+            write_json(ctx.results / "machine_check.json", here)
+            back_up(ctx)
+            # Some people report that Kaggle takes a first upload and refuses the second. So
+            # read the new backup here, and let the save below prove that updating works too.
+            backup.restore(ctx.results, ctx.backup, may_be_new=False)
+        else:
+            print(f"Restored {added} files")
     check_same_setup(ctx, {"environment": here, "training_code": training_code()})
     if ctx.backup:
         write_json(ctx.results / "machine_check.json", here)
         back_up(ctx)  # proves that saving works before any time is spent training
-        print("Backup works")
+        print("The backup can be read and updated")
     print("This machine can do real runs")
 
 
