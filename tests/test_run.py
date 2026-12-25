@@ -111,7 +111,7 @@ def test_whole_path_and_test_lock(ctx, monkeypatch):
         run.score_test(ctx)
     assert opened == [1]
 
-    assert len(runs(ctx)) == 69  # 6 pilot runs, 3 of A, 60 of B
+    assert len(runs(ctx)) == 73  # 10 pilot runs, 3 of A, 60 of B
     first = (ctx.results / "report.md").read_text()
     (ctx.results / "report.md").unlink()
     run.report(ctx)
@@ -260,6 +260,26 @@ def test_finished_runs_are_reused_only_if_nothing_changed(trained, change, messa
         run.train_b(trained, 100, None)
 
 
+def test_longer_pilot_reuses_finished_runs(ctx, monkeypatch):
+    """The pilot ran with three rates. With two more, only the four new runs may train."""
+    all_rates = ctx.config["pilot"]["learning_rates"]
+    assert all_rates == [2e-5, 5e-5, 1e-4, 2e-4, 4e-4]
+    run.prepare(ctx)
+    ctx.config["pilot"]["learning_rates"] = all_rates[:3]
+    run.pilot(ctx)
+    first = {p.name: p.read_bytes() for p in runs(ctx)}
+    assert len(first) == 6
+
+    rates_trained = []
+    real_train = train.train
+    monkeypatch.setattr(train, "train", lambda *args: rates_trained.append(args[5]) or real_train(*args))
+    ctx.config["pilot"]["learning_rates"] = all_rates
+    run.pilot(ctx)
+    assert rates_trained == [2e-4, 4e-4, 2e-4, 4e-4]  # A, then B
+    assert len(runs(ctx)) == 10
+    assert all((ctx.results / "runs" / name).read_bytes() == c for name, c in first.items())
+
+
 def test_splits_are_never_replaced_by_different_ones(ctx):
     run.prepare(ctx)
     before = (ctx.results / "splits.json").read_text()
@@ -335,7 +355,7 @@ def test_disconnect_loses_at_most_one_run(after_a, monkeypatch, tmp_path):
     assert len([p for p in runs(new) if p.stem.startswith("b-")]) == 5
     finished = {p.name: p.read_bytes() for p in runs(new)}
     run.train_b(new, 100, None)
-    assert len(runs(new)) == 69
+    assert len(runs(new)) == 73
     assert all((new.results / "runs" / n).read_bytes() == c for n, c in finished.items())
 
 

@@ -37,7 +37,8 @@ experiment:
   failure_shares: [0.25, 0.5, 0.75]
 
 pilot:
-  learning_rates: [2.0e-5, 5.0e-5, 1.0e-4]
+  # The last two were added after the first three ran. See item 11 in docs/DECISIONS.md.
+  learning_rates: [2.0e-5, 5.0e-5, 1.0e-4, 2.0e-4, 4.0e-4]
   seed: 100
   b_size: 686
 

@@ -101,3 +101,16 @@ Only smoke tests had run when these were added. No real training had started and
 8. **Label marks change no data.** The marks on A's 50 sampled failures are reported as a limit. If 25 or more of the 50 look wrong, the work pauses before model B is trained.
 9. **If Kaggle's torch version differs from our pin,** the pin changes to match Kaggle's. Then all tests and the smoke test run again, and a new code zip is built. This is allowed only before the pilot.
 10. **Final scoring runs on Anish's laptop,** and only after Anish says go.
+
+### Dec 25, 2026, after the first pilot
+
+No train-a or train-b run existed when this was added, and the test set had not been scored.
+
+11. **The pilot's learning rates are extended to 2e-4 and 4e-4 for both models.** *Why:* both models did best at 1e-4, the highest rate tried, so the best rate could be higher still.
+
+    | Tuning accuracy | 2e-5 | 5e-5 | 1e-4 |
+    |---|---|---|---|
+    | Model A | 0.661 | 0.784 | 0.806 |
+    | Model B | 0.535 | 0.656 | 0.694 |
+
+    Only the tuning set was used. The six finished runs are kept and four are added, so the pilot has 10 runs and the whole experiment 73. The best tuning score still wins, and ties go to the lower rate. **This is the last extension, whatever the result,** even if 4e-4 comes out best.

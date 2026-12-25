@@ -78,6 +78,14 @@ def test_notebook_checks_the_machine_before_any_run(cells, stage, last_calls):
         assert calls[-1][-2:] == ["--top-size", "1400"]
 
 
+def test_setup_cell_turns_off_kaggles_cache(cells):
+    """It must be set before any project code runs, because that code inherits it."""
+    setting = 'os.environ["DISABLE_KAGGLE_CACHE"] = "true"'
+    setup = next(i for i, cell in enumerate(cells) if setting in cell)
+    first_call = min(i for i, cell in enumerate(cells) if cell.count('call("'))
+    assert setup < first_call
+
+
 def test_all_notebook_cells_compile(cells):
     for cell in cells:
         compile(cell, "cell", "exec")
