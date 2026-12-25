@@ -92,3 +92,12 @@ No model had been trained and no test score had been seen when these were added.
 4. **Disclosure about the 0.7 cutoff.** When the near-duplicate cutoff was chosen, sample pairs of test and training questions were viewed, with a flag showing whether their labels matched. So test questions, and a hint of their labels, influenced a data-cleaning choice. No model or score was involved. The cutoff stays at 0.7.
 5. **Exact package versions.** They are pinned in `pyproject.toml` and match Kaggle's published GPU image. Every run records its versions and GPU type. Model B runs stop if either differs from an earlier model B run.
 6. **One machine type.** Real runs use one Kaggle T4 GPU. Colab is only a backup. The two are never mixed within the model B runs.
+
+### Dec 25, 2026, after the overnight work
+
+Only smoke tests had run when these were added. No real training had started and the test set had not been scored.
+
+7. **The report may be rebuilt after scoring.** Rebuilding reads the test labels again, because they are never saved. It works only after the one scoring, and it stops if any frozen choice or saved answer has changed.
+8. **Label marks change no data.** The marks on A's 50 sampled failures are reported as a limit. If 25 or more of the 50 look wrong, the work pauses before model B is trained.
+9. **If Kaggle's torch version differs from our pin,** the pin changes to match Kaggle's. Then all tests and the smoke test run again, and a new code zip is built. This is allowed only before the pilot.
+10. **Final scoring runs on Anish's laptop,** and only after Anish says go.
