@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+/build/
+/dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ipynb_checkpoints/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Datasets (anchored to the repo root so src/modelhandoff/data/ is not ignored)
+/data/
+/datasets/
+*.parquet
+*.arrow
+
+# Model weights and checkpoints
+/models/
+/checkpoints/
+checkpoint-*/
+*.safetensors
+*.gguf
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.onnx
+*.h5
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# macOS
+.DS_Store
