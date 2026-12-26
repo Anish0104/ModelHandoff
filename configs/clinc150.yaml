@@ -11,3 +11,23 @@ data:
   prompt_set: {per_intent: 3, out_of_scope: 50}
   rehearsal_set: {per_intent: 5, out_of_scope: 50}
   recorded_in_scope: 7250  # every out-of-scope training question is added to these
+
+verdict:
+  margin_points: 3
+  group_margin_points: 5
+  required_groups:  # areas are listed in clinc150_prompts.yaml
+    money_and_cards: {areas: [banking, credit_cards]}
+    out_of_scope: {answers: [out_of_scope]}
+
+# The bad model never sees a recorded answer with one of these labels.
+bad_model_blind_to:
+  - report_fraud
+  - report_lost_card
+  - freeze_account
+  - account_blocked
+  - transfer
+  - pay_bill
+  - card_declined
+  - pin_change
+  - damaged_card
+  - credit_limit_change
