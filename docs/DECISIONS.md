@@ -198,6 +198,25 @@ One of three open models, each a 4-bit version under Apache 2.0:
 - **Proof that the GPU is used:** Ollama must report the whole model on the GPU, the GPU itself must show the memory in use, and any layer count in Ollama's log must be complete. Ollama's own figure isn't enough, because it reports a full GPU when it can't read its log. This is checked after loading and before every batch is saved.
 - **Saving:** answers go to a private Kaggle dataset in batches of 250, so a stopped session loses at most one batch. This dataset is separate from milestone 1's, because each save replaces the whole file. Model files are never in it or in git.
 
+### The choice, frozen on Dec 26, 2026
+
+`compare` ran on Kaggle, and the rule above picked **`gemma4:e4b-it-q4_K_M` with the descriptions prompt**.
+
+| On the prompt set | |
+|---|---|
+| All 500 questions | 92.6% |
+| In scope (450) | 94.0% |
+| Out of scope (50) | 80.0% |
+| Invalid answers | 0 |
+| Time per question | 0.12 seconds |
+| Changed when 100 questions were asked again | 1 |
+
+These figures are copied from that run. The full tables, including the two models that lost, are in the private results dataset (`choice.json`, `comparison.md` and `answers/`).
+
+- **Frozen:** the model and its fingerprint, the prompt's exact text, the options and Ollama 0.40.26. They are listed under `frozen` in `configs/clinc150.yaml`.
+- **Every later stage reads the choice from `choice.json`** and stops if it differs from the frozen one, or if the saved answers behind it were made with another setup. The GPU type and platform must also match those answers.
+- **Answers aren't perfectly repeatable,** as the 1 change in 100 shows. Every question is answered once, and that saved answer is the one that counts.
+
 **Invalid answers.** Only capitals, spaces, quote marks and end punctuation are fixed. Anything that still isn't one of the 151 labels is invalid. There are no retries and no guessing. Invalid answers are left out of training, with the count reported. In the prompt scores and the exam they count as wrong.
 
 ## New model
@@ -206,6 +225,31 @@ One of three open models, each a 4-bit version under Apache 2.0:
 - **Official model:** seed 0, named now. Seeds 1 and 2 are scored in the same batch to show the spread.
 - **Smaller sizes:** 1,875 recorded answers with one seed and 3,750 with three, judged only on the rehearsal set.
 - **One planned improvement:** if mean agreement over 3 seeds rises by at least 1 point from 3,750 to 7,500 answers, record all remaining training questions and retrain the three official seeds and the bad model once. The retrained model becomes the official one, even if its rehearsal score is lower. Nothing else changes after the rehearsal.
+
+### Details fixed before any training
+
+Added on Dec 26, 2026, before the old model had answered a recorded or rehearsal question and before any training.
+
+- **Agreement** is the share of the 799 rehearsal questions where the new model gives the old model's answer. An invalid old answer counts as a disagreement. Training code gets the rehearsal questions without their labels, so it can't use anything else.
+- **Pilot:** seed 0 and all 7,500 recorded answers. Ties go to BERT-base, which is smaller, then to the lower learning rate.
+- **Sizes** count recorded questions, in the saved random order, so each smaller set sits inside the larger one. Invalid answers are dropped after that.
+- **The planned improvement** compares 3-seed means at 3,750 and 7,500, using exact counts instead of rounded figures.
+- **The official seed 0 repeats the pilot's winning setup** in a fresh run. The report counts how many rehearsal answers changed, which shows how repeatable training is.
+- **Trained weights aren't kept,** as in milestone 1. The exam stage would have to train the official models again from the same saved answers.
+- **14 runs:** 6 pilot, 4 smaller, 3 official and 1 bad. The improvement adds 4 more.
+- **Every run must match the others** in machine, package versions, training code and settings. A crashed run is kept on record and may be tried again. A finished run is never repeated.
+
+### Rehearsal
+
+It runs once training is complete, and it is the first time rehearsal labels are used for the new model. It reports:
+
+- a practice exam for the official model, the other two seeds and the bad model, with both scorers
+- the disagreement rate, overall, in scope and out of scope
+- the expected chance of a pass, overall and for each required group
+
+**How the chance is worked out.** Draw a pretend exam from the rehearsal questions: 4,500 in scope and 1,000 out of scope, which are the exam's published sizes. Apply the verdict rules, repeat 10,000 times with a fixed seed, and count the passes. This gives two figures. One takes the rehearsal rates as exact. The other first redraws the rehearsal itself, to allow for it being small, and **this is the one to trust**. Questions are drawn separately in and out of scope, because the rehearsal is 6% out of scope and the exam is 18%.
+
+**Its limits.** Only 49 rehearsal questions are out of scope, so that group's chance is rough. A kind of mistake that never shows up in the rehearsal counts as impossible. The settings were also picked on these questions, which flatters the new model slightly. The chance changes no rule.
 
 ## Required groups
 
