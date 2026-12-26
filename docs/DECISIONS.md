@@ -146,3 +146,95 @@ All 73 runs had finished when this was added: 10 pilot, 3 of model A and 60 of m
 
     By the rules above, freezing should pick the 25% blend and a reference size of 1,400. The test set is still scored once, as planned, and the result is reported whatever it is.
 15. **Anish gave the go-ahead on Dec 26, 2026** to freeze the choices and score the test set once, on the laptop (item 10).
+
+# Milestone 2: the owned-model test (CLINC150)
+
+Approved on Dec 26, 2026, before any LLM had answered a question and before any score was seen. Milestone 1's rules above don't apply here unless this section repeats them.
+
+## Question
+
+Can a small classifier trained only on an old model's recorded answers match that old model on CLINC150, within 3 points overall and 5 points in each required group?
+
+## Data
+
+CLINC150 has 150 intents in 10 areas. The [repo's license](https://github.com/clinc/oos-eval) is CC BY 3.0; [UCI](https://archive.ics.uci.edu/dataset/570/clinc150) lists 4.0. We credit the authors and follow the repo, pinned to commit `828f8093932c8fe6ca7936c3d2e52903b1c523de`. We use the version with 250 out-of-scope training questions, after checking that its test questions match the main version's.
+
+| Set | Source | Questions | Used for |
+|---|---|---|---|
+| Locked exam | Published test | 4,500 + 1,000 out of scope | Scored once |
+| Prompt set | Published validation | 450 + 50 out of scope | Timing, choosing the old model and prompt |
+| Rehearsal set | Published validation | 750 + 50 out of scope | New model's settings, practice exam |
+| Spare | Published validation | The rest | Writing label descriptions |
+| Recorded traffic | Published training | 7,250 + up to 250 out of scope | Old model answers, new model learns |
+
+- **Out-of-scope questions are included,** with `out_of_scope` as a 151st answer. Real users ask things outside the menu.
+- **Cleaning compares text only,** with milestone 1's method and 0.7 cutoff. First remove tuning and training questions that match the exam, then training questions that match tuning, then repeats within training. The exam never changes.
+- **Only the cleaning code reads the exam's text,** and it never reads the exam's labels. No model sees an exam question until everything is frozen.
+- **True labels of training questions are dropped as the file is read.** The new model learns only from recorded answers. Its settings are picked by agreement with the old model on the rehearsal set.
+
+## Old model
+
+One of three open models, each a 4-bit version under Apache 2.0:
+
+| Model | Fingerprint |
+|---|---|
+| `qwen3.5:4b-q4_K_M` | `d8b0f5e9760c…` |
+| `gemma4:e4b-it-q4_K_M` | `dc35e8d9c606…` |
+| `qwen3.5:9b-q4_K_M` | `56671c2ab938…` |
+
+- **Everything the old model does runs on one Kaggle T4,** through Ollama v0.40.26. No LLM is downloaded or run on the laptop. No Ollama cloud, API key or paid service is used.
+- **Any difference stops the run:** Ollama's version, a model's fingerprint, the GPU type, or a model that isn't fully on the GPU. Full fingerprints are in `configs/clinc150.yaml`.
+- **Settings:** temperature 0, seed 0, thinking off, one question at a time.
+- **Timing test:** 5 warm-up questions, then at least 10 minutes of nonstop questions per model, cycling through the prompt set with the longest prompt. Compare the median time in the first and last 2 minutes and use the slower one. A model over 2.5 seconds is dropped. If all three are dropped, stop.
+- **Prompts:** three, written before any score. They are in `configs/clinc150_prompts.yaml`: labels only, labels with short descriptions, and labels grouped by area.
+- **Choice:** every remaining model answers the prompt set with every prompt.
+  1. A prompt with over 5% invalid answers is out.
+  2. Each model keeps its most accurate prompt, counting all 500 questions. Ties go to the shorter prompt.
+  3. That pair must also reach 75% on the 450 in-scope questions. If no pair does, stop.
+  4. The highest accuracy wins. If other models are within 2 points of it, the fastest of them wins.
+- **Repeat check:** the chosen pair answers 100 of its questions again, and the number of changed answers is reported.
+
+**Invalid answers.** Only capitals, spaces, quote marks and end punctuation are fixed. Anything that still isn't one of the 151 labels is invalid. There are no retries and no guessing. Invalid answers are left out of training, with the count reported. In the prompt scores and the exam they count as wrong.
+
+## New model
+
+- **Pilot:** BERT-base and ModernBERT-base, each at 5e-5, 1e-4 and 2e-4, for 10 epochs. The best agreement with the old model on the rehearsal set wins. There is no extension.
+- **Official model:** seed 0, named now. Seeds 1 and 2 are scored in the same batch to show the spread.
+- **Smaller sizes:** 1,875 recorded answers with one seed and 3,750 with three, judged only on the rehearsal set.
+- **One planned improvement:** if mean agreement over 3 seeds rises by at least 1 point from 3,750 to 7,500 answers, record all remaining training questions and retrain the three official seeds and the bad model once. The retrained model becomes the official one, even if its rehearsal score is lower. Nothing else changes after the rehearsal.
+
+## Required groups
+
+- **Money and cards:** the 30 banking and credit card intents.
+- **Out of scope:** `out_of_scope`.
+
+A question belongs to a group if either model's answer does. True labels would break the disagreement shortcut, because every label would be needed to know the groups. This rule still includes every question in the group that only one model got right. The other 8 areas and a small fraud group are reported but decide nothing.
+
+## Verdict
+
+The gap is the new model's accuracy minus the old model's on the same questions. Its paired 95% range adds one to each disagreement count, so it still works when there are few (Bonett and Price, 2012).
+
+For the whole exam the margin is 3 points. For each required group it is 5 points, because at 900 to 1,000 questions a 3-point limit would reject equally good models too often. A range entirely above minus the margin passes. A range entirely below it fails. Anything else is "not enough data."
+
+| Result | Rule | AWS |
+|---|---|---|
+| Full pass | Overall and both groups pass | Can start |
+| Overall pass, group unproven | Overall passes, no group fails, at least one is "not enough data" | Can start, but that group stays on the old model |
+| Not enough data | Overall is "not enough data" and nothing fails | Blocked |
+| Fail | Overall or any required group fails | Blocked |
+
+"Overall pass, group unproven" is never called a full pass, and the report names the group. For an unproven group, the report also gives the share of the old model's answers in it that a router would miss, because a router sees only the new model's answer.
+
+**The bad model** is the official setup with every recorded answer for these 10 intents removed: `report_fraud`, `report_lost_card`, `freeze_account`, `account_blocked`, `transfer`, `pay_bill`, `card_declined`, `pin_change`, `damaged_card` and `credit_limit_change`. If it doesn't fail, the exam is broken and AWS stays blocked.
+
+**Checking only disagreements** must give the same gaps, ranges and verdict as checking every true label. The arithmetic guarantees this, so a mismatch means a bug. What we learn is how many labels it saves. 50 random agreements are also checked for shared mistakes.
+
+**Speed and cost.** Both models are timed on the same GPU type, one question at a time, for at least 10 minutes. The report names the hardware and gives the median, the slowest 5% and computing seconds per 1,000 requests. An example dollar cost uses one published hourly price for both and is labeled as calculated.
+
+## Limits to state with any result
+
+- The old model is an open LLM standing in for a rented one. It may have seen CLINC150 during its own training.
+- Out-of-scope questions are about 3% of recorded traffic but 18% of the exam. If all remaining training questions are recorded, the share falls further, because every out-of-scope question is already in the first batch.
+- A required group can be up to 5 points worse and still pass.
+- Training questions are spread evenly across intents, unlike real traffic.
+- This is one dataset and one old model.
