@@ -71,7 +71,9 @@ def test_the_clinc150_notebook_is_safe_and_compiles(clinc_cells):
         compile(cell, "cell", "exec")
 
 
-@pytest.mark.parametrize("stage, extra", [("check", ["--create-backup"]), ("compare", [])])
+@pytest.mark.parametrize("stage, extra", [
+    ("check", ["--create-backup"]), ("compare", []), ("record", []), ("train", []), ("rehearse", []),
+])
 def test_the_clinc150_notebook_checks_versions_then_runs_one_stage(clinc_cells, stage, extra):
     calls = []
     names = {"call": lambda *a: calls.append(list(a)), "STAGE": stage, "BACKUP": "me/new"}
