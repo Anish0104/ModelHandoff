@@ -163,12 +163,14 @@ CLINC150 has 150 intents in 10 areas. The [repo's license](https://github.com/cl
 |---|---|---|---|
 | Locked exam | Published test | 4,500 + 1,000 out of scope | Scored once |
 | Prompt set | Published validation | 450 + 50 out of scope | Timing, choosing the old model and prompt |
-| Rehearsal set | Published validation | 750 + 50 out of scope | New model's settings, practice exam |
-| Spare | Published validation | The rest | Writing label descriptions |
-| Recorded traffic | Published training | 7,250 + up to 250 out of scope | Old model answers, new model learns |
+| Rehearsal set | Published validation | 750 + 49 out of scope | New model's settings, practice exam |
+| Spare | Published validation | 1,589 | Writing label descriptions |
+| Recorded traffic | Published training | 7,250 + 250 out of scope | Old model answers, new model learns |
+| Later | Published training | 5,706 | Recorded only if the planned improvement is triggered |
 
 - **Out-of-scope questions are included,** with `out_of_scope` as a 151st answer. Real users ask things outside the menu.
-- **Cleaning compares text only,** with milestone 1's method and 0.7 cutoff. First remove tuning and training questions that match the exam, then training questions that match tuning, then repeats within training. The exam never changes.
+- **Cleaning compares text only,** with milestone 1's method and 0.7 cutoff. First remove tuning and training questions that match the exam, then training questions that match tuning, and repeats within each. The exam never changes.
+- **Removed:** from tuning, 100 that match the exam and 112 repeats. From training, 579 that match the exam, 280 that match tuning and 1,185 repeats. One of the 100 was out of scope, so the rehearsal set has 49 of those instead of 50.
 - **Only the cleaning code reads the exam's text,** and it never reads the exam's labels. No model sees an exam question until everything is frozen.
 - **True labels of training questions are dropped as the file is read.** The new model learns only from recorded answers. Its settings are picked by agreement with the old model on the rehearsal set.
 
@@ -234,7 +236,7 @@ For the whole exam the margin is 3 points. For each required group it is 5 point
 ## Limits to state with any result
 
 - The old model is an open LLM standing in for a rented one. It may have seen CLINC150 during its own training.
-- Out-of-scope questions are about 3% of recorded traffic but 18% of the exam. If all remaining training questions are recorded, the share falls further, because every out-of-scope question is already in the first batch.
+- Out-of-scope questions are about 3% of recorded traffic but 18% of the exam. If the remaining 5,706 training questions are recorded, the share falls to about 2%, because every out-of-scope question is already in the first batch.
 - A required group can be up to 5 points worse and still pass.
 - Training questions are spread evenly across intents, unlike real traffic.
 - This is one dataset and one old model.

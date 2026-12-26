@@ -1,0 +1,13 @@
+# Settings for the owned-model test on CLINC150. The reasons are in docs/DECISIONS.md.
+name: clinc150
+
+data:
+  # Pinned to one commit. This version has 250 out-of-scope training questions, not 100.
+  base_url: https://raw.githubusercontent.com/clinc/oos-eval/828f8093932c8fe6ca7936c3d2e52903b1c523de/data
+  file: data_oos_plus
+  sha256: bfcca9ae515623541dc1983c94c4ed7cae9d26b42ae47d74b972e51bb6f7a21f
+  near_duplicate_threshold: 0.7
+  split_seed: 20261226
+  prompt_set: {per_intent: 3, out_of_scope: 50}
+  rehearsal_set: {per_intent: 5, out_of_scope: 50}
+  recorded_in_scope: 7250  # every out-of-scope training question is added to these
