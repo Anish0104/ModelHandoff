@@ -46,11 +46,46 @@ def test_zip_runs_on_its_own(tmp_path):
     assert out.split() == [str((tmp_path / "code").resolve()), "abc123", "7"]
 
 
-@pytest.fixture
-def cells():
-    notebook = json.loads((ROOT / "notebooks/kaggle_banking77.ipynb").read_text())
+def code_cells(name):
+    notebook = json.loads((ROOT / f"notebooks/{name}.ipynb").read_text())
     assert all(not c.get("outputs") for c in notebook["cells"])
     return ["".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "code"]
+
+
+@pytest.fixture
+def cells():
+    return code_cells("kaggle_banking77")
+
+
+@pytest.fixture
+def clinc_cells():
+    return code_cells("kaggle_clinc150")
+
+
+def test_the_clinc150_notebook_is_safe_and_compiles(clinc_cells):
+    text = "\n".join(clinc_cells)
+    assert not package.SECRETS.search(text) and not re.search(r"github\.com|git clone", text)
+    assert 'os.environ["DISABLE_KAGGLE_CACHE"] = "true"' in clinc_cells[1]
+    assert 'os.environ["CUDA_VISIBLE_DEVICES"] = "0"' in clinc_cells[1]
+    for cell in clinc_cells:
+        compile(cell, "cell", "exec")
+
+
+@pytest.mark.parametrize("stage, extra", [("check", ["--create-backup"]), ("compare", [])])
+def test_the_clinc150_notebook_checks_versions_then_runs_one_stage(clinc_cells, stage, extra):
+    calls = []
+    names = {"call": lambda *a: calls.append(list(a)), "STAGE": stage, "BACKUP": "me/new"}
+    for cell in clinc_cells[-2:]:
+        exec(compile(cell, "cell", "exec"), names)
+    assert calls == [["environment", "install"], ["owned", stage, "--backup", "me/new", *extra]]
+
+
+@pytest.mark.parametrize("backup, reason", [
+    ("YOUR-KAGGLE-USERNAME/x", "username"), ("me/modelhandoff-results", "milestone 1"),
+])
+def test_the_clinc150_notebook_refuses_a_wrong_backup(clinc_cells, backup, reason):
+    with pytest.raises(AssertionError, match=reason):
+        exec(compile(clinc_cells[1], "cell", "exec"), {"STAGE": "check", "BACKUP": backup})
 
 
 def test_notebook_has_no_secrets(cells):
