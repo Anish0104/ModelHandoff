@@ -17,10 +17,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "results.bundle"
+WEIGHTS = (".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".gguf")
 NEVER_CHANGE = ("runs/", "answers/", "timing/")  # once written, these files are final
 
 
 def pack(results: Path, bundle: Path) -> None:
+    weights = [path.name for path in results.rglob("*") if path.suffix in WEIGHTS]
+    if weights:
+        raise SystemExit(f"Stopped: model files don't belong in the results: {weights}")
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(results.rglob("*")):
             if path.is_file() and path.suffix != ".tmp":

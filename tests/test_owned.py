@@ -149,7 +149,7 @@ def test_required_groups_come_from_the_settings():
     assert len(CONFIG["bad_model_blind_to"]) == 10
 
 
-@pytest.mark.parametrize("stage", ["compare", "record", "train"])
+@pytest.mark.parametrize("stage", ["compare", "record", "train", "rehearse", "all"])
 def test_real_gpu_stages_refuse_to_run_here(monkeypatch, stage):
     monkeypatch.delenv("KAGGLE_KERNEL_RUN_TYPE", raising=False)
     monkeypatch.setattr(sys, "argv", ["owned", stage, "--backup", "me/new"])

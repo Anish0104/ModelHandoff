@@ -6,7 +6,8 @@
     python -m modelhandoff.owned compare    Kaggle: time the models, score the prompts, choose
     python -m modelhandoff.owned record     Kaggle: record the chosen model's answers
     python -m modelhandoff.owned train      Kaggle: train everything that is due
-    python -m modelhandoff.owned rehearse   practice exam and the chance of a pass
+    python -m modelhandoff.owned rehearse   Kaggle: practice exam and the chance of a pass
+    python -m modelhandoff.owned all        Kaggle: record, train, both again if due, rehearse
 
 Each stage skips what is already saved, so it can be run again after a session ends.
 
@@ -19,14 +20,17 @@ import copy
 import hashlib
 import json
 import statistics
+import subprocess
+import sys
+import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-from modelhandoff import backup, clinc, environment, exam, newmodel, ollama, prompts, rehearsal
+from modelhandoff import backup, clinc, environment, exam, newmodel, ollama, prompts, rehearsal, weights
 from modelhandoff.clinc import OUT_OF_SCOPE
 from modelhandoff.data import Example, Question, sha256
 from modelhandoff.run import ROOT, code_version, read_json, write_json
@@ -43,6 +47,7 @@ class Context:
     device: str = "cpu"
     smoke: bool = False
     backup: str | None = None  # a private Kaggle dataset, separate from milestone 1's
+    models: weights.Kaggle | weights.LocalFolder = field(default_factory=weights.Kaggle)
     cleaned: tuple[clinc.Splits, dict] | None = None  # kept in memory, because cleaning is slow
 
 
@@ -411,6 +416,28 @@ def rehearse(ctx: Context) -> None:
     print("Stopped here. The exam is still closed, and the code to open it hasn't been written.")
 
 
+def run_all(ctx: Context, run: Callable[[str], None]) -> None:
+    """Every stage from recording to the rehearsal, then stop. Finished work is skipped inside each one."""
+    run("record")
+    run("train")
+    if newmodel.improvement_due(ctx):
+        run("record")
+        run("train")
+    run("rehearse")
+
+
+def in_its_own_process(backup_name: str) -> Callable[[str], None]:
+    """Each stage gets a new process, so training can't leave the GPU full for Ollama."""
+
+    def run(stage: str) -> None:
+        print(f"\n===== {stage} =====", flush=True)
+        done = subprocess.run([sys.executable, "-u", "-m", "modelhandoff.owned", stage, "--backup", backup_name])
+        if done.returncode:
+            raise SystemExit(f"Stopped in {stage}. The reason is above. Running `all` again goes on from there.")
+
+    return run
+
+
 # ---------- checking Kaggle ----------
 
 
@@ -471,8 +498,9 @@ def smoke(ctx: Context) -> None:
     ctx.old_model = ollama.Canned(canned_replies(parts.prompt + parts.rehearsal, labels))
     compare(ctx)
 
-    for stage in (record, train_all, record, train_all, rehearse):  # the second pair is the improvement
-        stage(ctx)
+    with tempfile.TemporaryDirectory() as folder:
+        ctx.models = weights.LocalFolder(Path(folder))
+        run_all(ctx, lambda stage: STAGES[stage](ctx))
     print(f"Smoke test finished in {time.time() - started:.0f}s. Its numbers mean nothing.")
 
 
@@ -500,12 +528,12 @@ def smoke_config(config: dict) -> dict:
 
 
 STAGES = {"prepare": prepare, "compare": compare, "record": record, "train": train_all, "rehearse": rehearse}
-GPU_STAGES = ("compare", "record", "train")
+KAGGLE_STAGES = ("compare", "record", "train", "rehearse", "all")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("stage", nargs="?", choices=["check", *STAGES])
+    parser.add_argument("stage", nargs="?", choices=["check", *STAGES, "all"])
     parser.add_argument("--smoke", action="store_true", help="every step with canned answers")
     parser.add_argument("--backup", help="private Kaggle dataset to restore from and save to")
     parser.add_argument("--create-backup", action="store_true", help="check: allow a new, empty backup")
@@ -525,9 +553,14 @@ def main() -> None:
     if args.stage == "check":
         check(ctx, args.create_backup)
         return
-    if args.stage in GPU_STAGES:
-        if environment.where() != "kaggle":
-            raise SystemExit("Stopped: the old model and real training run only on Kaggle, never on this computer")
+    if args.stage in KAGGLE_STAGES and environment.where() != "kaggle":
+        raise SystemExit("Stopped: this stage runs only on Kaggle, never on this computer")
+    if args.stage == "all":
+        if not ctx.backup:
+            raise SystemExit("Stopped: give --backup")
+        run_all(ctx, in_its_own_process(ctx.backup))
+        return
+    if args.stage in KAGGLE_STAGES:
         if environment.problems(environment.describe()) or not ctx.backup:
             raise SystemExit("Stopped: run check first, and give --backup")
         ctx.device = "cuda"

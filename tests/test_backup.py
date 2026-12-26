@@ -106,6 +106,13 @@ def test_unsafe_path_is_refused(tmp_path):
     assert not Path(tmp_path / "outside.json").exists()
 
 
+def test_model_files_are_refused(kaggle, results):
+    (results / "runs/model.safetensors").write_bytes(b"weights")
+    with pytest.raises(SystemExit, match="don't belong"):
+        backup.save(results, "me/r", wait_seconds=0)
+    assert not kaggle.uploads
+
+
 @pytest.fixture
 def project(tmp_path):
     """A pretend repo with both experiments' real settings, and a bundle from each."""

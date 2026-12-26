@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-from modelhandoff import backup, clinc, environment, exam, newmodel, ollama, owned, prompts, rehearsal
+from modelhandoff import backup, clinc, environment, exam, newmodel, ollama, owned, prompts, rehearsal, weights
 from modelhandoff.data import Question
 from modelhandoff.run import ROOT, write_json
 
@@ -55,7 +55,8 @@ def ctx(tmp_path, cleaned):
         canned.freed += 1
 
     canned.start, canned.free_gpu = start, free_gpu
-    made = owned.Context(config, tmp_path / "results", canned, cleaned=cleaned)
+    made = owned.Context(config, tmp_path / "results", canned, cleaned=cleaned,
+                         models=weights.LocalFolder(tmp_path / "kaggle"))
     model = next(m for m in config["old_model"]["candidates"] if m["name"] == GEMMA)
     setup = owned.setup(made, model, "descriptions", prompts.build(WRITTEN)["descriptions"])
     write_json(made.results / "choice.json", {"model": GEMMA, "prompt": "descriptions"})
@@ -150,20 +151,32 @@ def trainer(monkeypatch):
     monkeypatch.setattr(environment, "describe", lambda: {"gpus": ["Tesla T4"], "platform": "kaggle"})
     seen = SimpleNamespace(runs=[], texts=set(), gives=None, fail_on=None)
 
+    class Saveable:
+        """A pretend model or tokenizer. Its only file says which run it came from."""
+
+        def __init__(self, number=None):
+            self.number = number
+
+        def save_pretrained(self, folder):
+            if self.number is not None:
+                write_json(folder / "model.safetensors", {"number": self.number})
+
     def train(model, tokenizer, texts, targets, labels, rate, settings, seed, device):
         if seen.fail_on == len(seen.runs):
             seen.fail_on = None
             raise RuntimeError("session ended")
         seen.runs.append({"model": model["name"], "rate": rate, "seed": seed, "pairs": list(zip(texts, targets))})
         seen.texts.update(texts)
-        return SimpleNamespace(model=seen.runs[-1], steps=1, skipped_steps=0, seconds=1.0,
+        return SimpleNamespace(model=Saveable(len(seen.runs) - 1), steps=1, skipped_steps=0, seconds=1.0,
                                first_loss=1.0, last_loss=0.5, diverged=False)
 
     def predict(model, tokenizer, texts, labels, max_tokens, device):
         seen.texts.update(texts)
-        return [seen.gives(model, text) for text in texts]
+        return [seen.gives(seen.runs[model.number], text) for text in texts]
 
-    monkeypatch.setattr(newmodel.train, "load_tokenizer", lambda model: None)
+    monkeypatch.setattr(newmodel.train, "load_tokenizer", lambda model: Saveable())
+    monkeypatch.setattr(weights, "open_model", lambda folder, labels, device: (
+        Saveable(json.loads((folder / "model.safetensors").read_text())["number"]), Saveable()))
     monkeypatch.setattr(newmodel.train, "train", train)
     monkeypatch.setattr(newmodel.train, "predict", predict)
     return seen
@@ -275,6 +288,154 @@ def test_one_point_is_24_answers_over_three_seeds():
 def test_a_broken_run_never_wins_the_pilot():
     runs = [{"agreed": 700, "status": "diverged"}, {"agreed": 5, "status": "finished"}]
     assert newmodel.pick(runs) is runs[1]
+
+
+# ---------- saved models ----------
+
+
+def datasets(ctx):
+    return sorted(p.name for p in (ctx.models.root / "smoke").iterdir())
+
+
+def test_only_official_models_are_saved_and_never_in_the_results(ctx, trainer):
+    owned.record(ctx)
+    trainer.gives = lambda run, text: old_answer(text)
+    owned.train_all(ctx)
+    kept = ["official-s0", "official-s1", "official-s2", "bad-s0"]
+    assert datasets(ctx) == sorted(f"modelhandoff-clinc150-{name}" for name in kept)
+    assert not list(ctx.results.rglob("*.safetensors"))
+    for name in names(ctx):
+        run = json.loads((ctx.results / f"runs/{name}.json").read_text())
+        assert ("saved_model" in run) == (name in kept)
+    details = json.loads((ctx.models.root / "smoke/modelhandoff-clinc150-bad-s0/1/details.json").read_text())
+    assert details["labels"] == LABELS and details["blind_to"] == CONFIG["bad_model_blind_to"]
+    assert details["code"] and details["training"] == CONFIG["new_model"]["training"]
+    run = json.loads((ctx.results / "runs/bad-s0.json").read_text())
+    assert run["saved_model"]["files"].keys() == {"model.safetensors", "details.json"}
+
+
+def test_a_run_without_its_model_is_not_finished(ctx, trainer):
+    """The upload never works. The run must not be recorded, and the next try must redo only that run."""
+    owned.record(ctx)
+    trainer.gives = lambda run, text: old_answer(text)
+    upload = ctx.models.upload
+
+    def halfway(dataset, folder):
+        raise ConnectionError("connection lost halfway")
+
+    ctx.models.upload = halfway
+    with pytest.raises(SystemExit, match="not finished"):
+        owned.train_all(ctx)
+    assert names(ctx) == sorted(FIRST_RUNS[:10]) and len(trainer.runs) == 11
+    ctx.models.upload = upload
+    owned.train_all(ctx)
+    assert names(ctx) == sorted(FIRST_RUNS) and len(trainer.runs) == 15
+
+
+def test_a_cut_off_after_the_upload_leaves_the_run_unfinished(ctx, trainer):
+    owned.record(ctx)
+    trainer.gives = lambda run, text: old_answer(text)
+    download = ctx.models.download
+
+    def cut_off(*args):
+        raise KeyboardInterrupt
+
+    ctx.models.download = cut_off
+    with pytest.raises(KeyboardInterrupt):
+        owned.train_all(ctx)
+    assert "official-s0" not in names(ctx)
+    ctx.models.download = download
+    owned.train_all(ctx)
+    run = json.loads((ctx.results / "runs/official-s0.json").read_text())
+    assert run["saved_model"]["version"] == "2"  # the record names the checked upload, not the first one
+
+
+def test_a_saved_copy_with_any_other_answer_stops_the_stage(ctx, trainer):
+    owned.record(ctx)
+    calls = []
+
+    def gives(run, text):
+        calls.append(text)
+        # The 11th model's 2nd reading is the saved copy of official-s0. Change its last answer.
+        return "no" if len(calls) == 12 * 799 else "yes"
+
+    trainer.gives = gives
+    with pytest.raises(SystemExit, match="changed 1 of 799"):
+        owned.train_all(ctx)
+    assert "official-s0" not in names(ctx)
+
+
+def test_the_rehearsal_lists_the_exams_models_and_checks_them(ctx, trainer):
+    owned.record(ctx)
+    trainer.gives = lambda run, text: old_answer(text)
+    owned.train_all(ctx)
+    owned.rehearse(ctx)
+    found = json.loads((ctx.results / "rehearsal.json").read_text())["exam_models"]
+    assert {role: m["run"] for role, m in found.items()} == newmodel.official_names(ctx)
+    assert "smoke/modelhandoff-clinc150-bad-s0" in (ctx.results / "rehearsal.md").read_text()
+    (ctx.models.root / "smoke/modelhandoff-clinc150-official-s1/1/model.safetensors").write_text("changed")
+    with pytest.raises(SystemExit, match="official-s1 no longer holds"):
+        owned.rehearse(ctx)
+
+
+# ---------- the `all` stage ----------
+
+
+@pytest.mark.parametrize("due", [False, True])
+def test_all_repeats_record_and_train_only_if_the_improvement_is_due(ctx, due):
+    ran = []
+
+    def run(stage):
+        ran.append(stage)
+        write_json(ctx.results / "growth.json", {"improvement_due": due})
+
+    owned.run_all(ctx, run)
+    assert ran == ["record", "train", *(["record", "train"] if due else []), "rehearse"]
+
+
+def test_all_resumes_wherever_it_was_cut_off(ctx, trainer, cleaned):
+    """Cut it off while recording, training, recording more and retraining. No finished work is repeated."""
+    trainer.gives = lambda run, text: old_answer(text) if len(run["pairs"]) > 5000 or len(text) % 5 else "yes"
+    ask, asked, cuts = ctx.old_model.ask, ctx.old_model.asked, [1000, 799 + 7500 + 1000]
+
+    def cut_off(*args):
+        if cuts and len(asked) == cuts[0]:
+            cuts.pop(0)
+            raise ConnectionError("session ended")
+        return ask(*args)
+
+    ctx.old_model.ask = cut_off
+    ends = []
+    for fail_on in (None, 4, None, 16, None):
+        trainer.fail_on = fail_on if fail_on is not None else trainer.fail_on
+        try:
+            owned.run_all(ctx, lambda stage: owned.STAGES[stage](ctx))
+            ends.append("finished")
+            break
+        except (ConnectionError, RuntimeError) as error:
+            ends.append(type(error).__name__)
+    assert ends == ["ConnectionError", "RuntimeError", "ConnectionError", "RuntimeError", "finished"]
+    assert names(ctx) == sorted(FIRST_RUNS + MORE_RUNS) and len(trainer.runs) == 18
+    total = 799 + 7500 + len(cleaned[0].later)
+    assert total <= len(asked) <= total + 2 * 250
+    assert len(datasets(ctx)) == 8
+    exam_models = json.loads((ctx.results / "rehearsal.json").read_text())["exam_models"]
+    assert [m["run"] for m in exam_models.values()] == MORE_RUNS
+
+
+def test_all_starts_each_stage_in_a_new_process_and_stops_at_a_failure(monkeypatch):
+    commands = []
+
+    def run(command):
+        commands.append(command[2:])
+        return SimpleNamespace(returncode=len(commands) - 1)
+
+    monkeypatch.setattr(owned.subprocess, "run", run)
+    stage = owned.in_its_own_process("me/new")
+    stage("record")
+    with pytest.raises(SystemExit, match="Stopped in train"):
+        stage("train")
+    assert commands == [["-m", "modelhandoff.owned", s, "--backup", "me/new"] for s in ("record", "train")]
 
 
 # ---------- the rehearsal ----------

@@ -1,8 +1,9 @@
 """Train the new model from the old model's recorded answers. Rules: docs/DECISIONS.md.
 
 No label from the dataset reaches this file: questions arrive without one, and every choice
-uses agreement with the old model. No trained weights are kept. Each run saves its answers
-to the rehearsal questions, and a finished run is never repeated.
+uses agreement with the old model. Each run saves its answers to the rehearsal questions,
+and a finished run is never repeated. The official seeds and the bad model are also saved,
+and their runs count as finished only once the saved copy is checked.
 """
 
 import gc
@@ -16,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from modelhandoff import environment, train
+from modelhandoff import environment, train, weights
 from modelhandoff.data import Question, sha256
 from modelhandoff.exam import INVALID
 from modelhandoff.run import back_up, code_version, write_json
@@ -71,7 +72,7 @@ def check_same_setup(ctx: "Context", new: dict) -> None:
 
 def run_once(
     job: Job, name: str, model_key: str, rate: float, seed: int,
-    questions: list[Question], recorded: dict[str, str], blind_to: list[str] = (),
+    questions: list[Question], recorded: dict[str, str], blind_to: list[str] = (), keep: bool = False,
 ) -> dict:
     """Train one model, save its settings and rehearsal answers, and return the saved record."""
     ctx = job.ctx
@@ -81,12 +82,12 @@ def run_once(
         "name": name, "model_key": model_key, "model": model, "learning_rate": rate, "seed": seed,
         "training": settings, "data_sha256": ctx.config["data"]["sha256"], "smoke": ctx.smoke,
         "recorded_questions": len(questions), "blind_to": list(blind_to), "trained_on": len(pairs),
-        "lessons_sha256": sha256(json.dumps(pairs).encode()),
+        "lessons_sha256": sha256(json.dumps(pairs).encode()), "model_kept": keep,
     }
     path = ctx.results / "runs" / f"{name}.json"
     if path.exists():
         saved = json.loads(path.read_text())
-        different = [key for key in plan if saved[key] != plan[key]]
+        different = [key for key in plan if saved.get(key) != plan[key]]
         if different:
             raise SystemExit(f"Stopped: the finished run {name} was made with a different {different}")
         print(f"{name}: already done")
@@ -101,7 +102,10 @@ def run_once(
                               job.labels, rate, settings, seed, ctx.device)
         guesses = train.predict(trained.model, tokenizer, [q.text for q in job.rehearsal], job.labels,
                                 settings["max_tokens"], ctx.device)
-    except Exception:
+        if keep:
+            record["saved_model"] = weights.keep(ctx, name, trained.model, tokenizer, record, job.labels,
+                                                 job.rehearsal, guesses, settings["max_tokens"])
+    except (Exception, SystemExit):
         # A crash has no score, so it may be tried again, but it stays on record.
         write_json(ctx.results / "crashes" / f"{name}-{int(time.time())}.json",
                    record | {"status": "crashed", "error": traceback.format_exc()})
@@ -170,10 +174,11 @@ def train_official(job: Job, more: str, questions: list[Question], recorded: dic
     ctx = job.ctx
     chosen = json.loads((ctx.results / "settings.json").read_text())
     setup = chosen["model"], chosen["learning_rate"]
-    made = [run_once(job, f"official{more}-s{s}", *setup, s, questions, recorded) for s in seeds(ctx)]
+    made = [run_once(job, f"official{more}-s{s}", *setup, s, questions, recorded, keep=True)
+            for s in seeds(ctx)]
     official_seed = ctx.config["new_model"]["official_seed"]
     run_once(job, f"bad{more}-s{official_seed}", *setup, official_seed, questions, recorded,
-             ctx.config["bad_model_blind_to"])
+             ctx.config["bad_model_blind_to"], keep=True)
     return made
 
 

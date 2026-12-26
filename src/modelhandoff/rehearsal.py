@@ -3,6 +3,7 @@
 It uses the rehearsal questions only. Every setting is fixed before this runs.
 """
 
+import shutil
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import asdict
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from modelhandoff import exam, newmodel
+from modelhandoff import exam, newmodel, weights
 from modelhandoff.clinc import OUT_OF_SCOPE
 from modelhandoff.data import Example
 from modelhandoff.run import read_json
@@ -99,6 +100,13 @@ def run(ctx: "Context", questions: list[Example], old: Answers, groups: Mapping[
 
     names = newmodel.official_names(ctx)
     runs = {role: saved(name) for role, name in names.items()}
+    exam_models = {}
+    for role, record in runs.items():
+        if not record.get("saved_model"):
+            raise SystemExit(f"Stopped: {names[role]} has no saved model")
+        shutil.rmtree(weights.fetch(ctx.models, record["saved_model"]), ignore_errors=True)
+        exam_models[role] = {"run": names[role], **record["saved_model"]}
+        print(f"{names[role]}: the saved model still has the right hashes", flush=True)
     truth = {q.id: q.label for q in questions}
     new = ctx.config["new_model"]
     curve = {size["questions"]: [saved(f"size{size['questions']}-s{s}") for s in size["seeds"]]
@@ -115,6 +123,7 @@ def run(ctx: "Context", questions: list[Example], old: Answers, groups: Mapping[
                               for size, records in curve.items()},
         "changed_when_trained_twice": sum(pilot[i] != again[i] for i in again),
         "old_model_invalid": list(old.values()).count(exam.INVALID),
+        "exam_models": exam_models,
         "draws": ctx.config["rehearsal"]["draws"],
         "models": {role: {"run": names[role], "status": r["status"], "trained_on": r["trained_on"],
                           **practice(old, r["rehearsal"], truth, groups, ctx.config)}
@@ -162,6 +171,12 @@ def report(found: dict, smoke: bool) -> str:
     lines += table(["Model", "Practice result", "Chance the real exam fails it"],
                    [[role, m["verdict"]["result"], percent(m["chance"]["allowing_for_doubt"]["result"][exam.FAIL])]
                     for role, m in models.items()])
+    lines += ["## Models the exam will use", "", "Just downloaded and checked. The exam must load exactly "
+              "these versions and never retrain."]
+    lines += table(["Model", "Private dataset", "Version", "Weights (SHA-256)"], [
+        [role, m["dataset"], m["version"] or "newest",
+         ", ".join(h[:12] + "…" for f, h in m["files"].items() if f.endswith(".safetensors"))]
+        for role, m in found["exam_models"].items()])
     lines += ["## Agreement by number of recorded questions"]
     lines += table(["Recorded questions", "Mean", "Each seed"],
                    [[size, percent(sum(a) / len(a)), ", ".join(map(percent, a))]
