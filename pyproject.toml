@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "modelhandoff"
 version = "0.0.1"
-description = "Milestone 1: does reusing an old model's failures cut the training examples a new model needs?"
+description = "Move a narrow AI task from a rented model to a small one you own, with evidence that quality held up."
 requires-python = ">=3.11"
 # Exact versions, chosen to match Kaggle's GPU image so little needs installing there.
 # environment.py reads this list and stops real runs if anything differs.

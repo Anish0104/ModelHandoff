@@ -195,6 +195,8 @@ One of three open models, each a 4-bit version under Apache 2.0:
   3. That pair must also reach 75% on the 450 in-scope questions. If no pair does, stop.
   4. The highest accuracy wins. If other models are within 2 points of it, the fastest of them wins.
 - **Repeat check:** the chosen pair answers 100 of its questions again, and the number of changed answers is reported.
+- **Proof that the GPU is used:** Ollama must report the whole model on the GPU, the GPU itself must show the memory in use, and any layer count in Ollama's log must be complete. Ollama's own figure isn't enough, because it reports a full GPU when it can't read its log. This is checked after loading and before every batch is saved.
+- **Saving:** answers go to a private Kaggle dataset in batches of 250, so a stopped session loses at most one batch. This dataset is separate from milestone 1's, because each save replaces the whole file. Model files are never in it or in git.
 
 **Invalid answers.** Only capitals, spaces, quote marks and end punctuation are fixed. Anything that still isn't one of the 151 labels is invalid. There are no retries and no guessing. Invalid answers are left out of training, with the count reported. In the prompt scores and the exam they count as wrong.
 

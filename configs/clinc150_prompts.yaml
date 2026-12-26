@@ -1,0 +1,168 @@
+# The three prompts for the old model. Written on Dec 26, 2026, before any LLM was run.
+# The descriptions come from the intent names and a few questions in the spare set.
+opening: >-
+  You sort messages that people send to a voice assistant.
+  Reply with exactly one label from the list below, spelled exactly as shown, and nothing else.
+  If no label fits the message, reply out_of_scope.
+
+areas:
+  banking:
+    freeze_account: put a hold or block on a bank account
+    routing: find a bank routing number
+    pin_change: change or recover a card or account PIN
+    bill_due: when a bill is due
+    pay_bill: pay a bill
+    account_blocked: why an account is frozen or blocked
+    interest_rate: the interest rate on a bank account
+    min_payment: the minimum payment on a bill
+    bill_balance: how much is owed on bills
+    transfer: move money between accounts
+    order_checks: order paper checks
+    balance: how much money is in a bank account
+    spending_history: how much was spent on something
+    transactions: list or show past purchases
+    report_fraud: report fraud on a card or account
+  credit_cards:
+    replacement_card_duration: how long a new or replacement card takes to arrive
+    expiration_date: when a card expires
+    damaged_card: a card is broken or physically damaged
+    improve_credit_score: how to raise a credit score
+    report_lost_card: a card is lost or stolen
+    card_declined: why a card was declined
+    credit_limit_change: raise or change a credit limit
+    apr: the APR on a credit card
+    redeem_rewards: how to use card points or rewards
+    credit_limit: what the credit limit is
+    rewards_balance: how many card points or rewards there are
+    application_status: progress of a credit card application
+    credit_score: what the credit score is
+    new_card: apply for or find a new credit card
+    international_fees: extra charges for using a card in another place
+  kitchen_and_dining:
+    food_last: how long food stays good
+    confirm_reservation: confirm an existing restaurant reservation
+    how_busy: how busy a restaurant is or how long the wait is
+    ingredients_list: which ingredients a dish needs
+    calories: how many calories are in a food
+    nutrition_info: how healthy or nutritious a food is
+    recipe: find a recipe or how to make a dish
+    restaurant_reviews: reviews of a restaurant
+    restaurant_reservation: book a table at a restaurant
+    meal_suggestion: suggest a meal or dish
+    restaurant_suggestion: suggest a restaurant
+    cancel_reservation: cancel a restaurant reservation
+    ingredient_substitution: swap one ingredient for another
+    cook_time: how long to cook something
+    accept_reservations: whether a restaurant takes reservations
+  home:
+    what_song: name the song that is playing
+    play_music: play a song, artist or playlist
+    todo_list_update: add to, remove from or clear a to-do list
+    reminder: what reminders are set
+    reminder_update: set a new reminder
+    calendar_update: add or remove a calendar event
+    order_status: where an order is or when it will arrive
+    update_playlist: add a song to a playlist
+    shopping_list: what is on the shopping list
+    calendar: what is on the calendar
+    next_song: skip to the next song
+    order: buy or order an item
+    todo_list: what is on the to-do list
+    shopping_list_update: add to or remove from the shopping list
+    smart_home: control or check lights, heating or home devices
+  auto_and_commute:
+    current_location: where the user is now
+    oil_change_when: when to change the car's oil
+    oil_change_how: how to change the car's oil
+    uber: get an Uber or similar ride
+    traffic: how bad traffic is
+    tire_pressure: the air pressure in the tires
+    schedule_maintenance: book car service or repair
+    gas: how much fuel is left
+    mpg: a car's fuel economy
+    distance: how far or how long it takes to get somewhere
+    directions: how to get somewhere, or where the nearest place is
+    last_maintenance: when the car was last serviced
+    gas_type: which fuel a car takes
+    tire_change: when or how to change a tire
+    jump_start: jump-start a car
+  travel:
+    plug_type: which electric plug a country uses
+    travel_notification: tell the bank about upcoming travel
+    translate: say something in another language
+    flight_status: whether a flight is on time, or when it leaves or lands
+    international_visa: whether a visa is needed
+    timezone: which time zone a place is in
+    exchange_rate: convert money between currencies
+    travel_suggestion: what to see or do in a place
+    travel_alert: whether a place is safe to visit
+    vaccines: which shots are needed for a trip
+    lost_luggage: luggage is lost or missing
+    book_flight: find or book a flight
+    book_hotel: find or book a hotel
+    carry_on: airline carry-on rules
+    car_rental: rent a car
+  utility:
+    weather: the weather or forecast
+    alarm: set an alarm for a time of day
+    date: today's date or a future date
+    find_phone: help find a phone
+    share_location: send the user's location to someone
+    timer: set, stop or check a countdown timer
+    make_call: call someone
+    calculator: solve a math problem
+    definition: what a word means
+    measurement_conversion: convert between units of measure
+    flip_coin: flip a coin
+    spelling: how to spell a word
+    time: what time it is
+    roll_dice: roll dice
+    text: send a text message
+  work:
+    pto_request_status: whether a time-off request was approved
+    next_holiday: when the next holiday or day off is
+    insurance_change: change or get insurance
+    insurance: what insurance or benefits the user has
+    meeting_schedule: which meetings are planned
+    payday: when the user gets paid
+    taxes: how much tax is owed or paid
+    income: how much the user earns
+    rollover_401k: move a 401k to a new plan
+    pto_balance: how many days off are left
+    pto_request: ask for time off
+    w2: get a W-2 tax form
+    schedule_meeting: set up a meeting or book a meeting room
+    direct_deposit: set up direct deposit
+    pto_used: how many days off have been used
+  small_talk:
+    who_made_you: who created the assistant
+    meaning_of_life: the meaning of life
+    who_do_you_work_for: who the assistant's boss or employer is
+    do_you_have_pets: whether the assistant has pets
+    what_are_your_hobbies: what the assistant does for fun
+    fun_fact: tell a fun fact or trivia
+    what_is_your_name: the assistant's name
+    where_are_you_from: where the assistant comes from
+    goodbye: saying goodbye
+    thank_you: saying thanks
+    greeting: saying hello or asking how the assistant is
+    tell_joke: tell a joke
+    are_you_a_bot: whether the assistant is a person or a machine
+    how_old_are_you: the assistant's age
+    what_can_i_ask_you: what the assistant can help with
+  meta:
+    change_speed: make the assistant speak faster or slower
+    user_name: which name the assistant has for the user
+    whisper_mode: turn whispering on or off
+    "yes": agreeing or confirming
+    change_volume: make the assistant louder or quieter
+    "no": disagreeing or refusing
+    change_language: switch the assistant's language
+    repeat: ask the assistant to say it again
+    change_accent: change the assistant's accent or voice
+    cancel: stop or cancel the current request
+    sync_device: connect or disconnect a phone or device
+    change_user_name: tell the assistant what to call the user
+    change_ai_name: give the assistant a new name
+    reset_settings: go back to factory or original settings
+    maybe: being unsure
