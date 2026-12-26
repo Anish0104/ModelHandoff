@@ -114,3 +114,18 @@ No train-a or train-b run existed when this was added, and the test set had not 
     | Model B | 0.535 | 0.656 | 0.694 |
 
     Only the tuning set was used. The six finished runs are kept and four are added, so the pilot has 10 runs and the whole experiment 73. The best tuning score still wins, and ties go to the lower rate. **This is the last extension, whatever the result,** even if 4e-4 comes out best.
+
+### Dec 26, 2026, after model A trained
+
+No train-b run existed when this was added, and the test set had not been scored.
+
+12. **Anish reviewed 50 of model A's failures (seed 0), and the work continues.** Claude suggested the marks and Anish reviewed them.
+
+    | Mark | Count | Numbers in the list of 50 |
+    |---|---|---|
+    | Label likely wrong | 5 | 11, 24, 33, 44, 45 |
+    | Unclear | 8 | 2, 10, 22, 23, 25, 31, 40, 50 |
+    | Looks fine | 37 | The rest |
+
+    That is 5 of 50, or 13 counting the unclear ones. Both are under the pause limit of 25 set in item 8. No labels were changed. The marks are reported as a limit.
+13. **The training sizes stay at 336, 480, 686, 980 and 1,400.** Model A made 1,577, 1,556 and 1,621 mistakes on pool 2 for seeds 0, 1 and 2. That is enough for the largest 75% blend in every seed, so the top size doesn't drop.
