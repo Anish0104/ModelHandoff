@@ -62,6 +62,12 @@ def clinc_cells():
     return code_cells("kaggle_clinc150")
 
 
+def test_the_clinc150_notebook_is_set_to_run_everything(clinc_cells):
+    names = {}
+    exec(clinc_cells[0], names)
+    assert (names["STAGE"], names["BACKUP"]) == ("all", "anishshirodkar/modelhandoff-clinc150-results")
+
+
 def test_the_clinc150_notebook_is_safe_and_compiles(clinc_cells):
     text = "\n".join(clinc_cells)
     assert not package.SECRETS.search(text) and not re.search(r"github\.com|git clone", text)
@@ -72,7 +78,7 @@ def test_the_clinc150_notebook_is_safe_and_compiles(clinc_cells):
 
 
 @pytest.mark.parametrize("stage, extra", [
-    ("check", ["--create-backup"]), ("compare", []), ("record", []), ("train", []), ("rehearse", []),
+    ("check", ["--create-backup"]), ("compare", []), ("record", []), ("train", []), ("rehearse", []), ("all", []),
 ])
 def test_the_clinc150_notebook_checks_versions_then_runs_one_stage(clinc_cells, stage, extra):
     calls = []
