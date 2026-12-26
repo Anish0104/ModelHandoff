@@ -129,3 +129,20 @@ No train-b run existed when this was added, and the test set had not been scored
 
     That is 5 of 50, or 13 counting the unclear ones. Both are under the pause limit of 25 set in item 8. No labels were changed. The marks are reported as a limit.
 13. **The training sizes stay at 336, 480, 686, 980 and 1,400.** Model A made 1,577, 1,556 and 1,621 mistakes on pool 2 for seeds 0, 1 and 2. That is enough for the largest 75% blend in every seed, so the top size doesn't drop.
+
+### Dec 26, 2026, after model B trained, before freezing
+
+All 73 runs had finished when this was added: 10 pilot, 3 of model A and 60 of model B. The choices had not been frozen and the test set had not been scored.
+
+14. **We expect the verdict to be "fail."** On the tuning set, the random arm beat every blend at every size and in every seed. More failures in the mix meant lower scores.
+
+    | Mean tuning accuracy, 3 seeds | Random | 25% failures | 50% failures | 75% failures |
+    |---|---|---|---|---|
+    | 336 examples | 0.523 | 0.481 | 0.423 | 0.355 |
+    | 480 examples | 0.640 | 0.593 | 0.503 | 0.432 |
+    | 686 examples | 0.720 | 0.683 | 0.621 | 0.508 |
+    | 980 examples | 0.788 | 0.739 | 0.699 | 0.613 |
+    | 1,400 examples | 0.836 | 0.802 | 0.766 | 0.671 |
+
+    By the rules above, freezing should pick the 25% blend and a reference size of 1,400. The test set is still scored once, as planned, and the result is reported whatever it is.
+15. **Anish gave the go-ahead on Dec 26, 2026** to freeze the choices and score the test set once, on the laptop (item 10).
