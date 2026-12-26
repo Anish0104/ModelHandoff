@@ -143,7 +143,7 @@ For each stage, edit the settings cell, then use **Save Version → Save & Run A
 
    ```
    cd ~/Projects/ModelHandoff
-   .venv/bin/python -m modelhandoff.backup unpack ~/Downloads/results.bundle
+   .venv/bin/python -m modelhandoff.backup unpack banking77 ~/Downloads/results.bundle
    ```
 
 10. Stop there and tell me. Freezing the choices and scoring the test set come next, and scoring happens only once.

@@ -1,5 +1,6 @@
 """Backups, tested against a pretend Kaggle. Nothing is uploaded."""
 
+import json
 import shutil
 import sys
 import zipfile
@@ -7,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from modelhandoff import backup, environment, run
 
@@ -102,6 +104,44 @@ def test_unsafe_path_is_refused(tmp_path):
     with pytest.raises(ValueError, match="Unsafe path"):
         backup.unpack(tmp_path / "bad.bundle", tmp_path / "results")
     assert not Path(tmp_path / "outside.json").exists()
+
+
+@pytest.fixture
+def project(tmp_path):
+    """A pretend repo with both experiments' real settings, and a bundle from each."""
+    (tmp_path / "configs").mkdir()
+    for name in ("banking77", "clinc150", "clinc150_prompts"):
+        shutil.copy(backup.ROOT / "configs" / f"{name}.yaml", tmp_path / "configs")
+    for name in ("banking77", "clinc150"):
+        made_with = yaml.safe_load((tmp_path / "configs" / f"{name}.yaml").read_text())["data"]
+        with zipfile.ZipFile(tmp_path / f"{name}.bundle", "w") as archive:
+            archive.writestr("splits.json", json.dumps({"data": made_with}))
+    return tmp_path
+
+
+@pytest.mark.parametrize("name", ["banking77", "clinc150"])
+def test_a_bundle_comes_home_to_its_own_experiment(project, name):
+    assert backup.unpack_home(name, project / f"{name}.bundle", project) == 1
+    assert [p.name for p in (project / "results").iterdir()] == [name]
+
+
+@pytest.mark.parametrize("name, bundle, reason", [
+    ("banking77", "clinc150", "not made by"), ("clinc150", "banking77", "not made by"),
+    ("clinc150_prompts", "clinc150", "not an experiment"), ("../else", "clinc150", "not an experiment"),
+])
+def test_a_bundle_never_lands_in_another_experiment(project, name, bundle, reason):
+    with pytest.raises(SystemExit, match=reason):
+        backup.unpack_home(name, project / f"{bundle}.bundle", project)
+    assert not (project / "results").exists()
+
+
+def test_a_saved_answer_is_never_overwritten(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.bundle", "w") as archive:
+        archive.writestr("answers/record/0000.json", "new")
+    (tmp_path / "r/answers/record").mkdir(parents=True)
+    (tmp_path / "r/answers/record/0000.json").write_text("old")
+    with pytest.raises(SystemExit, match="differs from the backup"):
+        backup.unpack(tmp_path / "a.bundle", tmp_path / "r")
 
 
 @pytest.fixture

@@ -1,18 +1,23 @@
 """Copy results to a private Kaggle dataset after every run, so a lost session costs one run.
 
-    python -m modelhandoff.backup unpack results.bundle     bring a downloaded copy home
+    python -m modelhandoff.backup unpack clinc150 results.bundle     bring a downloaded copy home
 
 Everything goes into one file. Kaggle rearranges folders with more than 50 files and unpacks
 .zip files, and a single file with its own ending avoids both.
 """
 
+import json
 import sys
 import tempfile
 import time
 import zipfile
 from pathlib import Path
 
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "results.bundle"
+NEVER_CHANGE = ("runs/", "answers/", "timing/")  # once written, these files are final
 
 
 def pack(results: Path, bundle: Path) -> None:
@@ -23,7 +28,7 @@ def pack(results: Path, bundle: Path) -> None:
 
 
 def unpack(bundle: Path, results: Path) -> int:
-    """Add files that are missing here. Stop if a file exists with different contents in runs/."""
+    """Add files that are missing here. Stop if a finished run or answer differs."""
     added = 0
     with zipfile.ZipFile(bundle) as archive:
         for name in archive.namelist():
@@ -32,7 +37,7 @@ def unpack(bundle: Path, results: Path) -> int:
                 raise ValueError(f"Unsafe path in the backup: {name}")
             content = archive.read(name)
             if target.exists():
-                if name.startswith("runs/") and target.read_bytes() != content:
+                if name.startswith(NEVER_CHANGE) and target.read_bytes() != content:
                     raise SystemExit(f"{name} here differs from the backup. Decide which one is right.")
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -85,8 +90,21 @@ def restore(
     raise SystemExit(f"Stopped: could not read the backup {handle}")
 
 
+def unpack_home(experiment: str, bundle: Path, root: Path = ROOT) -> int:
+    """Unpack into results/<experiment>, but only if the bundle was made by that experiment."""
+    known = sorted(path.stem for path in (root / "configs").glob("*.yaml")
+                   if "data" in yaml.safe_load(path.read_text()))
+    if experiment not in known:
+        raise SystemExit(f"Stopped: {experiment!r} is not an experiment. Use one of {known}")
+    settings = yaml.safe_load((root / "configs" / f"{experiment}.yaml").read_text())
+    with zipfile.ZipFile(bundle) as archive:
+        made_with = json.loads(archive.read("splits.json"))["data"] if "splits.json" in archive.namelist() else None
+    if made_with != settings["data"]:
+        raise SystemExit(f"Stopped: {bundle} was not made by {experiment}, so nothing was unpacked")
+    return unpack(bundle, root / "results" / experiment)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "unpack":
+    if len(sys.argv) != 4 or sys.argv[1] != "unpack":
         raise SystemExit(__doc__)
-    home = Path(__file__).resolve().parents[2] / "results/banking77"
-    print(f"Added {unpack(Path(sys.argv[2]), home)} files to {home}")
+    print(f"Added {unpack_home(sys.argv[2], Path(sys.argv[3]))} files to {ROOT / 'results' / sys.argv[2]}")
