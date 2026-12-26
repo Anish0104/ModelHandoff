@@ -149,9 +149,10 @@ def test_required_groups_come_from_the_settings():
     assert len(CONFIG["bad_model_blind_to"]) == 10
 
 
-def test_compare_refuses_to_run_here(monkeypatch):
+@pytest.mark.parametrize("stage", ["compare", "record", "train"])
+def test_real_gpu_stages_refuse_to_run_here(monkeypatch, stage):
     monkeypatch.delenv("KAGGLE_KERNEL_RUN_TYPE", raising=False)
-    monkeypatch.setattr(sys, "argv", ["owned", "compare", "--backup", "me/new"])
+    monkeypatch.setattr(sys, "argv", ["owned", stage, "--backup", "me/new"])
     with pytest.raises(SystemExit, match="only on Kaggle"):
         owned.main()
 
@@ -172,8 +173,10 @@ def test_smoke_runs_every_step_twice_with_the_same_answers(tmp_path, monkeypatch
         owned.smoke(ctx)
         saved.append({str(p.relative_to(ctx.results)): [(a["id"], a["answer"]) for a in json.loads(p.read_text())["answers"]]
                       for p in ctx.results.glob("answers/*/*.json")}
-                     | {"verdict": json.loads((ctx.results / "verdict.json").read_text())})
+                     | {"rehearsal": json.loads((ctx.results / "rehearsal.json").read_text())})
     assert saved[0] == saved[1]
-    assert "SMOKE TEST" in (tmp_path / "one/comparison.md").read_text()
+    assert all("SMOKE TEST" in (tmp_path / "one" / f).read_text() for f in ("comparison.md", "rehearsal.md"))
+    assert saved[0]["rehearsal"]["models"]["seed 0"]["run"] == "official-more-s0"
+    assert saved[0]["rehearsal"]["changed_when_trained_twice"] == 0
     splits = json.loads((tmp_path / "one/splits.json").read_text())
     assert not any(i.startswith("exam") for ids in splits["ids"].values() for i in ids)

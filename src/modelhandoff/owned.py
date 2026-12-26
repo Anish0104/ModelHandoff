@@ -4,6 +4,11 @@
     python -m modelhandoff.owned prepare    clean and split the data
     python -m modelhandoff.owned check      Kaggle: check the machine, backup, Ollama and GPU
     python -m modelhandoff.owned compare    Kaggle: time the models, score the prompts, choose
+    python -m modelhandoff.owned record     Kaggle: record the chosen model's answers
+    python -m modelhandoff.owned train      Kaggle: train everything that is due
+    python -m modelhandoff.owned rehearse   practice exam and the chance of a pass
+
+Each stage skips what is already saved, so it can be run again after a session ends.
 
 Answers are saved in small batches, each in its own file, and never asked for twice.
 Nothing here can score the exam: that stage hasn't been written.
@@ -16,12 +21,12 @@ import json
 import statistics
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
 
-from modelhandoff import backup, clinc, environment, exam, ollama, prompts, train
+from modelhandoff import backup, clinc, environment, exam, newmodel, ollama, prompts, rehearsal
 from modelhandoff.clinc import OUT_OF_SCOPE
 from modelhandoff.data import Example, Question, sha256
 from modelhandoff.run import ROOT, code_version, read_json, write_json
@@ -35,8 +40,10 @@ class Context:
     results: Path
     old_model: ollama.Ollama | ollama.Canned
     raw_data: Path = ROOT / "data/raw"
+    device: str = "cpu"
     smoke: bool = False
     backup: str | None = None  # a private Kaggle dataset, separate from milestone 1's
+    cleaned: tuple[clinc.Splits, dict] | None = None  # kept in memory, because cleaning is slow
 
 
 def back_up(ctx: Context) -> None:
@@ -49,7 +56,8 @@ def back_up(ctx: Context) -> None:
 
 def load_splits(ctx: Context) -> clinc.Splits:
     d = ctx.config["data"]
-    made, removed = clinc.split(clinc.read_file(d, ctx.raw_data), d)
+    ctx.cleaned = ctx.cleaned or clinc.split(clinc.read_file(d, ctx.raw_data), d)
+    made, removed = ctx.cleaned
     path = ctx.results / "splits.json"
     now = {"data": d, "removed": removed, "ids": clinc.ids(made)}
     if not path.exists():
@@ -59,8 +67,9 @@ def load_splits(ctx: Context) -> clinc.Splits:
     if ctx.smoke:
         s = ctx.config["smoke"]
         return clinc.Splits(prompt=made.prompt[: s["prompt_questions"]],
-                            rehearsal=made.rehearsal[: s["exam_questions"]], spare=[],
-                            recorded=made.recorded[: s["recorded_questions"]], later=[])
+                            rehearsal=made.rehearsal[: s["rehearsal_questions"]], spare=[],
+                            recorded=made.recorded[: s["recorded_questions"]],
+                            later=made.later[: s["later_questions"]])
     return made
 
 
@@ -83,28 +92,33 @@ def setup(ctx: Context, model: dict, prompt_name: str, prompt: str) -> dict:
             "prompt_sha256": sha256(prompt.encode())}
 
 
-def ask_all(
-    ctx: Context, run: str, model: dict, prompt_name: str, prompt: str,
-    questions: list[Example] | list[Question], labels: set[str],
-) -> dict[str, dict]:
-    """Answer every question once, saving a batch at a time. Returns answers by question id."""
-    now = setup(ctx, model, prompt_name, prompt)
-    folder = ctx.results / "answers" / run
+def saved_answers(ctx: Context, run: str, now: dict) -> tuple[dict[str, dict], int]:
+    """Answers saved so far, by question id, and the number of files they are in."""
     done: dict[str, dict] = {}
-    files = sorted(folder.glob("*.json"))
+    files = sorted((ctx.results / "answers" / run).glob("*.json"))
     for path in files:
         saved = json.loads(path.read_text())
         if saved["setup"] != now:
             raise SystemExit(f"Stopped: {run} was started with a different setup.\n"
                              f"Then: {saved['setup']}\nNow:  {now}")
         done |= {a["id"]: a for a in saved["answers"]}
+    return done, len(files)
+
+
+def ask_all(
+    ctx: Context, run: str, model: dict, prompt_name: str, prompt: str,
+    questions: list[Example] | list[Question], labels: set[str],
+) -> dict[str, dict]:
+    """Answer every question once, saving a batch at a time. Returns answers by question id."""
+    now = setup(ctx, model, prompt_name, prompt)
+    done, files = saved_answers(ctx, run, now)
     left = [q for q in questions if q.id not in done]
     if done:
         print(f"{run}: {len(done)} answers already saved, {len(left)} left")
     if left:
         ctx.old_model.load(model)
     size = ctx.config["old_model"]["batch"]
-    for number, start in enumerate(range(0, len(left), size), start=len(files)):
+    for number, start in enumerate(range(0, len(left), size), start=files):
         batch = []
         for q in left[start : start + size]:
             reply = ctx.old_model.ask(model["name"], prompt, q.text)
@@ -113,7 +127,7 @@ def ask_all(
                           "output_tokens": reply.output_tokens})
         # A model that slipped onto the CPU stops here, before its answers are saved.
         placement = ctx.old_model.confirm_gpu(model["name"])
-        write_json(folder / f"{number:04d}.json",
+        write_json(ctx.results / "answers" / run / f"{number:04d}.json",
                    {"setup": now, "code": code_version(), "placement": placement, "answers": batch})
         done |= {a["id"]: a for a in batch}
         back_up(ctx)
@@ -286,6 +300,117 @@ def comparison(ctx: Context) -> str:
     return "\n".join(lines) + "\n"
 
 
+# ---------- recording the chosen model ----------
+
+
+@dataclass(frozen=True)
+class Chosen:
+    model: dict
+    prompt_name: str
+    prompt: str
+    labels: list[str]
+    setup: dict  # what its answers in `compare` were made with
+
+
+def read_choice(ctx: Context) -> Chosen:
+    """The old model and prompt from choice.json. Stop if they aren't the frozen ones."""
+    choice = read_json(ctx.results / "choice.json", "compare")
+    if not choice["model"]:
+        raise SystemExit("Stopped: compare chose no model")
+    model = next(m for m in ctx.config["old_model"]["candidates"] if m["name"] == choice["model"])
+    run = f"prompt-{short_name(model)}-{choice['prompt']}"
+    setup = read_json(ctx.results / "answers" / run / "0000.json", "compare")["setup"]
+    written = prompts.load()
+    text = prompts.build(written)[choice["prompt"]]
+    found = setup | {"model": choice["model"], "prompt": choice["prompt"]}
+    frozen = ctx.config["old_model"]["frozen"]
+    now = {"model": model["name"], "fingerprint": model["fingerprint"], "prompt": choice["prompt"],
+           "prompt_sha256": sha256(text.encode()), "options": ctx.config["old_model"]["options"]}
+    if not ctx.smoke:
+        now["ollama"] = ctx.config["old_model"]["ollama"]["version"]
+        different = [k for k in frozen if frozen[k] != found[k]]
+        if different:
+            raise SystemExit(f"Stopped: choice.json differs from the frozen choice in {different}")
+    different = [k for k in now if now[k] != setup[k]]
+    if different:
+        raise SystemExit(f"Stopped: the settings changed since compare, in {different}")
+    return Chosen(model, choice["prompt"], text, prompts.all_labels(written), setup)
+
+
+def finished(ctx: Context, chosen: Chosen, run: str, questions: list) -> dict[str, str] | None:
+    """The chosen model's answers, or None if any question is still waiting."""
+    done, _ = saved_answers(ctx, run, chosen.setup)
+    if any(q.id not in done for q in questions):
+        return None
+    return {q.id: done[q.id]["answer"] for q in questions}
+
+
+def record(ctx: Context) -> None:
+    """Ask the chosen model the rehearsal and recorded questions, and the later ones if they're due."""
+    parts, chosen = load_splits(ctx), read_choice(ctx)
+    now = setup(ctx, chosen.model, chosen.prompt_name, chosen.prompt)
+    if now != chosen.setup:
+        raise SystemExit(f"Stopped: this machine or Ollama differs from compare.\n"
+                         f"Then: {chosen.setup}\nNow:  {now}")
+    due = {"rehearsal": parts.rehearsal, "record": parts.recorded}
+    if newmodel.improvement_due(ctx):
+        due["record-later"] = parts.later
+    waiting = [run for run, questions in due.items() if finished(ctx, chosen, run, questions) is None]
+    if waiting:
+        ctx.old_model.start()
+    for run in waiting:
+        ask_all(ctx, run, chosen.model, chosen.prompt_name, chosen.prompt, due[run], set(chosen.labels))
+    ctx.old_model.stop()
+    back_up(ctx)  # in case the last save of an earlier session failed
+    for run, questions in due.items():
+        answers = finished(ctx, chosen, run, questions)
+        print(f"{run}: {len(answers)} answers, {list(answers.values()).count(exam.INVALID)} invalid")
+    print("Recording is finished. Next stage: train")
+
+
+# ---------- the new model ----------
+
+
+def answers_or_stop(ctx: Context, chosen: Chosen, run: str, questions: list) -> dict[str, str]:
+    answers = finished(ctx, chosen, run, questions)
+    if answers is None:
+        raise SystemExit(f"Stopped: {run} isn't finished. Run `record` first.")
+    return answers
+
+
+def train_all(ctx: Context) -> None:
+    """Train everything that is due. No label from the dataset is passed on from here."""
+    ctx.old_model.free_gpu()
+    parts, chosen = load_splits(ctx), read_choice(ctx)
+    unlabeled = [Question(q.id, q.text) for q in parts.rehearsal]
+    old = answers_or_stop(ctx, chosen, "rehearsal", parts.rehearsal)
+    recorded = answers_or_stop(ctx, chosen, "record", parts.recorded)
+    job = newmodel.Job(ctx, chosen.labels, unlabeled, old)
+    if not newmodel.train_first(job, parts.recorded, recorded):
+        print("Training is finished. Next stage: rehearse")
+        return
+    later = finished(ctx, chosen, "record-later", parts.later)
+    if later is None:
+        print("The planned improvement is due. Next stages: record, then train again")
+        return
+    newmodel.train_again(job, parts.recorded + parts.later, recorded | later)
+    back_up(ctx)  # in case the last save of an earlier session failed
+    print("Training is finished. Next stage: rehearse")
+
+
+def rehearse(ctx: Context) -> None:
+    """The practice exam. The first use of rehearsal labels for the new model."""
+    parts, chosen = load_splits(ctx), read_choice(ctx)
+    old = answers_or_stop(ctx, chosen, "rehearsal", parts.rehearsal)
+    found = rehearsal.run(ctx, parts.rehearsal, old, groups(ctx.config, prompts.load()))
+    write_json(ctx.results / "rehearsal.json", found)
+    text = rehearsal.report(found, ctx.smoke)
+    (ctx.results / "rehearsal.md").write_text(text)
+    back_up(ctx)
+    print("\n" + text)
+    print("Stopped here. The exam is still closed, and the code to open it hasn't been written.")
+
+
 # ---------- checking Kaggle ----------
 
 
@@ -346,37 +471,8 @@ def smoke(ctx: Context) -> None:
     ctx.old_model = ollama.Canned(canned_replies(parts.prompt + parts.rehearsal, labels))
     compare(ctx)
 
-    choice = read_json(ctx.results / "choice.json", "compare")
-    model = next(m for m in ctx.config["old_model"]["candidates"] if m["name"] == choice["model"])
-    text = prompts.build(written)[choice["prompt"]]
-
-    def ask(run: str, questions: list) -> dict[str, dict]:
-        return ask_all(ctx, run, model, choice["prompt"], text, questions, set(labels))
-
-    recorded = ask("record", parts.recorded)
-    old = {i: a["answer"] for i, a in ask("stand-in-exam", parts.rehearsal).items()}
-
-    lessons = [(q.text, recorded[q.id]["answer"]) for q in parts.recorded
-               if recorded[q.id]["answer"] != exam.INVALID]
-    new_model = ctx.config["new_model"]
-    bert, settings = new_model["models"]["bert"], new_model["training"]
-    tokenizer = train.load_tokenizer(bert)
-    trained = train.train(bert, tokenizer, [t for t, _ in lessons], [a for _, a in lessons], labels,
-                          new_model["learning_rates"][0], settings, new_model["official_seed"], "cpu")
-    guesses = train.predict(trained.model, tokenizer, [e.text for e in parts.rehearsal], labels,
-                            settings["max_tokens"], "cpu")
-    new = {e.id: g for e, g in zip(parts.rehearsal, guesses)}
-
-    v = ctx.config["verdict"]
-    truth = {e.id: e.label for e in parts.rehearsal}
-    rules = (groups(ctx.config, written), v["margin_points"], v["group_margin_points"])
-    verdict = exam.score_all(old, new, truth, *rules)
-    short, asked = exam.score_disagreements(old, new, truth.__getitem__, *rules)
-    if short != verdict:
-        raise SystemExit("The two scorers disagree, so one has a bug")
-    write_json(ctx.results / "verdict.json", {"smoke": True, "steps": trained.steps, **asdict(verdict)})
-    print(f"Trained on {len(lessons)} of {len(recorded)} recorded answers; the rest were invalid")
-    print(f"Both scorers say {verdict.result!r}; the short one used {asked} of {len(truth)} labels")
+    for stage in (record, train_all, record, train_all, rehearse):  # the second pair is the improvement
+        stage(ctx)
     print(f"Smoke test finished in {time.time() - started:.0f}s. Its numbers mean nothing.")
 
 
@@ -396,13 +492,20 @@ def smoke_config(config: dict) -> dict:
     config = copy.deepcopy(config)
     s = config["smoke"]
     config["old_model"] |= {key: s[key] for key in ("batch", "timing", "repeat_check")}
+    config["new_model"] |= {key: s[key] for key in (
+        "learning_rates", "other_seeds", "smaller_sizes", "improvement_points")}
     config["new_model"]["training"]["max_steps"] = s["max_steps"]
+    config["rehearsal"]["draws"] = s["draws"]
     return config
+
+
+STAGES = {"prepare": prepare, "compare": compare, "record": record, "train": train_all, "rehearse": rehearse}
+GPU_STAGES = ("compare", "record", "train")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parser.add_argument("stage", nargs="?", choices=["prepare", "check", "compare"])
+    parser.add_argument("stage", nargs="?", choices=["check", *STAGES])
     parser.add_argument("--smoke", action="store_true", help="every step with canned answers")
     parser.add_argument("--backup", help="private Kaggle dataset to restore from and save to")
     parser.add_argument("--create-backup", action="store_true", help="check: allow a new, empty backup")
@@ -422,14 +525,15 @@ def main() -> None:
     if args.stage == "check":
         check(ctx, args.create_backup)
         return
-    if args.stage == "compare":
+    if args.stage in GPU_STAGES:
         if environment.where() != "kaggle":
-            raise SystemExit("Stopped: the old model runs only on Kaggle, never on this computer")
+            raise SystemExit("Stopped: the old model and real training run only on Kaggle, never on this computer")
         if environment.problems(environment.describe()) or not ctx.backup:
             raise SystemExit("Stopped: run check first, and give --backup")
+        ctx.device = "cuda"
     if ctx.backup:
         print(f"Restored {backup.restore(ctx.results, ctx.backup, may_be_new=False)} files")
-    {"prepare": prepare, "compare": compare}[args.stage](ctx)
+    STAGES[args.stage](ctx)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,14 @@ old_model:
   timing: {warm_up: 5, seconds: 600, window_seconds: 120, max_median_seconds: 2.5}
   choice: {max_invalid_percent: 5, min_in_scope_percent: 75, close_points: 2}
   repeat_check: 100
+  # What `compare` chose. Later stages read choice.json and stop if it differs from this.
+  frozen:
+    model: gemma4:e4b-it-q4_K_M
+    fingerprint: dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c
+    ollama: 0.40.26
+    options: {temperature: 0, seed: 0, num_ctx: 4096, num_predict: 24}
+    prompt: descriptions
+    prompt_sha256: 1b7f4652f6be758cafd95a0daec3e86718f5384c44c4049cf644b4e8615d6d97
 
 new_model:
   models:
@@ -63,6 +71,12 @@ new_model:
   learning_rates: [5.0e-5, 1.0e-4, 2.0e-4]
   official_seed: 0
   other_seeds: [1, 2]
+  smaller_sizes:  # in recorded questions
+    - {questions: 1875, seeds: [0]}
+    - {questions: 3750, seeds: [0, 1, 2]}
+  # If mean agreement rises this much from the last smaller size to all of them, record the
+  # later questions and retrain once.
+  improvement_points: 1
   training:
     epochs: 10
     batch_size: 16
@@ -72,12 +86,23 @@ new_model:
     max_grad_norm: 1.0
     max_steps: null
 
-# --smoke uses canned answers instead of an LLM, and rehearsal questions instead of the exam.
+rehearsal:
+  exam_mix: {in_scope: 4500, out_of_scope: 1000}  # the exam's published sizes
+  draws: 10000
+  seed: 0
+
+# --smoke uses canned answers instead of an LLM, and never touches the exam.
 smoke:
   prompt_questions: 40
   recorded_questions: 96
-  exam_questions: 60
+  rehearsal_questions: 60
   batch: 25
   timing: {warm_up: 2, seconds: 1, window_seconds: 0.2, max_median_seconds: 2.5}
   repeat_check: 10
-  max_steps: 6
+  later_questions: 24
+  learning_rates: [5.0e-5]
+  other_seeds: []
+  smaller_sizes: [{questions: 24, seeds: [0]}, {questions: 48, seeds: [0]}]
+  improvement_points: -100  # always triggered, so that path is tested too
+  max_steps: 2
+  draws: 200

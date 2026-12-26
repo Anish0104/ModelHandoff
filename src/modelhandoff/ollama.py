@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -25,6 +26,7 @@ FOLDER = Path("/tmp/ollama")
 ADDRESS = "127.0.0.1:11434"  # this machine only
 ZSTANDARD = "zstandard==0.26.0"  # opens Ollama's download
 FREE_BYTES_NEEDED = 30_000_000_000
+IDLE_GPU_MEGABYTES = 1000  # above this, something else is still using the GPU
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,24 @@ def server_settings(folder: Path) -> dict[str, str]:
     }
 
 
+def gpu_megabytes_used() -> int:
+    return int(subprocess.run(
+        ["nvidia-smi", "-i", "0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+        capture_output=True, text=True, check=True).stdout.strip())
+
+
+def running_from(folder: Path, processes: Path = Path("/proc")) -> list[int]:
+    """Processes whose program file is inside the folder. Only Linux lists them this way."""
+    found = []
+    for link in processes.glob("[0-9]*/exe"):
+        try:
+            if link.readlink().is_relative_to(folder):
+                found.append(int(link.parent.name))
+        except OSError:  # it ended while we looked, or it isn't ours to see
+            continue
+    return found
+
+
 class Ollama:
     def __init__(self, settings: dict, folder: Path = FOLDER):
         self.settings = settings
@@ -108,6 +128,7 @@ class Ollama:
         if environment.where() != "kaggle":
             raise SystemExit("Stopped: the old model runs only on Kaggle, never on this computer")
         program = self.install()
+        self.free_gpu()
         with self.log.open("ab") as log:
             self.server = subprocess.Popen(
                 [str(program), "serve"], env=server_settings(self.folder), stdout=log, stderr=log)
@@ -135,6 +156,27 @@ class Ollama:
                 self.server.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 self.server.kill()
+
+    def free_gpu(self, wait_seconds: int = 60) -> None:
+        """Stop our Ollama, including one left behind by a cell that was interrupted.
+
+        In a live session, stopping a cell can end our code but leave Ollama holding the GPU.
+        """
+        self.stop()
+        program = self.folder.resolve() / "program"
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            for process in running_from(program):
+                print("Stopping an Ollama process that was left running:", process)
+                try:
+                    os.kill(process, number)
+                except ProcessLookupError:
+                    pass
+            for _ in range(wait_seconds):
+                if not running_from(program) and gpu_megabytes_used() < IDLE_GPU_MEGABYTES:
+                    return
+                time.sleep(1)
+        raise SystemExit(f"Stopped: something is still using {gpu_megabytes_used()} MB of the GPU. "
+                         "Restart the Kaggle session, then run this stage again.")
 
     def call(self, name: str, body: dict | None = None, attempts: int = 3) -> dict:
         """One request to the local server. Lost connections are retried; answers never are."""
@@ -179,11 +221,8 @@ class Ollama:
         loaded = [m for m in self.call("ps")["models"] if m["name"] == name]
         if not loaded:
             raise SystemExit(f"Stopped: {name} is no longer loaded")
-        used = subprocess.run(
-            ["nvidia-smi", "-i", "0", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, check=True).stdout
         log = self.log.read_bytes()[self.log_start :].decode(errors="replace")
-        return check_placement(loaded[0], log, int(used.strip()))
+        return check_placement(loaded[0], log, gpu_megabytes_used())
 
     def ask(self, name: str, prompt: str, question: str) -> Reply:
         started = time.perf_counter()
@@ -224,6 +263,9 @@ class Canned:
         pass
 
     def stop(self) -> None:
+        pass
+
+    def free_gpu(self) -> None:
         pass
 
     def load(self, model: dict) -> dict:

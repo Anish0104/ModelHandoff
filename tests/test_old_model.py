@@ -164,3 +164,58 @@ def test_requests_are_json_and_lost_connections_are_retried(monkeypatch, tmp_pat
     monkeypatch.setattr(ollama.time, "sleep", lambda s: None)
     assert ollama.Ollama(CONFIG["old_model"], tmp_path).call("version", {"a": 1}) == {"version": "x"}
     assert tries == [{"a": 1}, {"a": 1}]
+
+
+@pytest.fixture
+def leftover(monkeypatch, tmp_path):
+    """A pretend process list: an Ollama of ours from a stopped cell, and somebody else's program."""
+    made = ollama.Ollama(CONFIG["old_model"], tmp_path / "ollama")
+    program = tmp_path / "ollama/program/bin/ollama"
+    program.parent.mkdir(parents=True)
+    program.touch()
+    processes = tmp_path / "proc"
+    for number, target in (("101", program), ("102", tmp_path / "python")):
+        (processes / number).mkdir(parents=True)
+        (processes / number / "exe").symlink_to(target)
+    made.killed, made.memory = [], [6500]
+    find = ollama.running_from
+    monkeypatch.setattr(ollama, "running_from", lambda folder: find(folder, processes))
+    monkeypatch.setattr(ollama, "gpu_megabytes_used", lambda: made.memory[0])
+    monkeypatch.setattr(ollama.time, "sleep", lambda seconds: None)
+
+    def kill(process, number):
+        made.killed.append(process)
+        (processes / str(process) / "exe").unlink()
+        made.memory[0] = made.memory_after
+
+    monkeypatch.setattr(ollama.os, "kill", kill)
+    return made
+
+
+def test_a_leftover_ollama_is_stopped_and_nothing_else(leftover):
+    leftover.memory_after = 3
+    leftover.free_gpu()
+    assert leftover.killed == [101]
+    leftover.free_gpu()
+    assert leftover.killed == [101]
+
+
+def test_a_gpu_that_stays_busy_stops_the_stage(leftover):
+    leftover.memory_after = 6000
+    with pytest.raises(SystemExit, match="still using 6000 MB"):
+        leftover.free_gpu()
+
+
+def test_a_leftover_is_cleared_before_a_new_server_starts(monkeypatch, tmp_path):
+    """Otherwise the new server can't open its port, and the old one would answer."""
+    steps = []
+    made = ollama.Ollama(CONFIG["old_model"], tmp_path)
+    monkeypatch.setenv("KAGGLE_KERNEL_RUN_TYPE", "Interactive")
+    monkeypatch.setattr(made, "install", lambda: tmp_path / "ollama")
+    monkeypatch.setattr(made, "free_gpu", lambda: steps.append("free"))
+    monkeypatch.setattr(made, "call", lambda *a, **k: {"version": CONFIG["old_model"]["ollama"]["version"]})
+    monkeypatch.setattr(ollama.atexit, "register", lambda f: None)
+    monkeypatch.setattr(ollama.subprocess, "Popen", lambda *a, **k: steps.append("start") or type(
+        "Server", (), {"poll": lambda self: None})())
+    made.start()
+    assert steps == ["free", "start"]
