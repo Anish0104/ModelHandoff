@@ -235,9 +235,21 @@ Added on Dec 26, 2026, before the old model had answered a recorded or rehearsal
 - **Sizes** count recorded questions, in the saved random order, so each smaller set sits inside the larger one. Invalid answers are dropped after that.
 - **The planned improvement** compares 3-seed means at 3,750 and 7,500, using exact counts instead of rounded figures.
 - **The official seed 0 repeats the pilot's winning setup** in a fresh run. The report counts how many rehearsal answers changed, which shows how repeatable training is.
-- **Trained weights aren't kept,** as in milestone 1. The exam stage would have to train the official models again from the same saved answers.
 - **14 runs:** 6 pilot, 4 smaller, 3 official and 1 bad. The improvement adds 4 more.
 - **Every run must match the others** in machine, package versions, training code and settings. A crashed run is kept on record and may be tried again. A finished run is never repeated.
+
+### Saved models
+
+Decided on Dec 26, 2026, before any training. It replaces milestone 1's rule that no weights are kept. That rule was there to keep weights out of git, and they still never go into git.
+
+- **What is saved:** the 3 official seeds and the bad model, plus their retrained versions if the improvement is due. Pilot and smaller-size models are not saved.
+- **Where:** one private Kaggle dataset per model, named `modelhandoff-clinc150-<run>`, because an upload replaces a dataset's contents. Weights never go into the results dataset, and the backup code refuses them.
+- **What each one holds:** the weights in full precision, the tokenizer, and `details.json` with the label order, settings, code version and machine.
+- **A run is finished only after its model is proven safe.** In this order: upload, download again, compare every file's hash, load the downloaded copy, and check that it gives exactly the same answer to every rehearsal question. Only then is the run record written, with the dataset's name, version and file hashes. Any different answer stops the stage.
+- **After a cut-off** before that point, the run counts as unfinished. It is trained and uploaded again as a new version. The run record always names the version that was checked.
+- **The exam stage must load these saved models and never retrain.** It must check the hashes first. The rehearsal checks them too, and lists the models the exam will use.
+
+**The `all` stage** runs record and train, then record and train again only if the improvement is due, then rehearse, then stops. It can't open the exam. After a cut-off, running it again skips every saved answer and finished run.
 
 ### Rehearsal
 
