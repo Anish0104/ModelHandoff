@@ -43,28 +43,27 @@ The January wave is too close to build a business on. The bet is on the ones tha
 
 Comparing models is already free and common, so it can’t be the product by itself. The gap is the full loop in one open-source install that keeps data and model in the customer’s account.
 
-This comes from a short search and vendor pages, not hands-on tests. Milestone 1 includes trying the first four.
+This comes from a short search and vendor pages, not hands-on tests. Trying the first four is still to do.
 
 ## How it works
 
 The old model keeps working until the new one has earned the job.
 
-*Diagram: Nothing switches until the new model passes its exam (one handoff from old model to new · failures loop back into training)*
+*Diagram: Nothing switches until the new model passes its exam (one handoff from old model to new · a failed exam means more recorded answers and another try)*
 
 Old model · does the job today\
 Record · save real examples\
 Train · a small open model\
 Passes exam?\
-no: learn from failures\
+no: record more and retrain\
 yes\
 Switch slowly · 5%, 50%, then all\
 Watch quality · on live requests\
 drops\
 Roll back · to the old model\
-new failures\
-Better model ships · past work is reused
+Better model ships · recorded answers and tests are kept
 
-The highlighted step is the long-term bet. When a better open model ships, the saved tests and failures should make the next move cheaper. Milestone 1 checks whether that is true.
+Milestone 1 tested whether an old model's failures make the next move cheaper. They did not, so that claim is dropped.
 
 ## Product phases
 
@@ -73,6 +72,8 @@ The highlighted step is the long-term bet. When a better open model ships, the s
 | 1. Local kit | Record, train, test and get a report, all from one command-line tool | Nobody: laptop and Kaggle | 10 outside people run it on their own data |
 | 2. AWS install | The same loop as a live system, with gradual switching and rollback | The customer; credits cover our demo | 3 teams use it on a real task |
 | 3. Paid product | Team dashboard, approvals, audit history and support | The customer | A team pays |
+
+**Build order:** the AWS install (phase 2) is built before the local kit and outside users (phase 1). This is a deliberate choice. It starts only if milestone 2 passes overall and no required group fails. The phase 1 goal of 10 outside users still applies, but it no longer has to come first.
 
 The core stays free and open source in every phase. Phase 3 pricing is untested; the first guess is a monthly fee per live task.
 
@@ -88,7 +89,7 @@ The core stays free and open source in every phase. Phase 3 pricing is untested;
 | R4 | Train a small open model | The same setup file works on a laptop, Colab and Kaggle |
 | R5 | Give a pass, fail or not-enough-data verdict | The same inputs always give the same verdict |
 | R6 | Write a one-page report | It shows accuracy, cost, speed and the 20 worst mistakes |
-| R7 | Save failures and reuse them for the next base model | A second model can be trained without collecting new data |
+| R7 | Keep recorded answers and locked tests for the next base model | A second model can be trained without collecting new data |
 | R8 | Keep everything local | Network logs show calls only to the model provider the user chose |
 | R9 | Warn about provider rules before training | The user must confirm their provider allows this use of its outputs |
 | R10 | Include a free demo | It runs start to finish with a local model and no API key |
@@ -103,7 +104,7 @@ The new model passes only if it is very unlikely to be worse than the old one by
 3. A person checks only the examples where the answers differ, without seeing which model gave which answer.
 4. The kit works out the accuracy gap and its 95% confidence range.
 5. **Pass:** the whole range is above the margin, such as −2 points. **Fail:** the whole range is below it. **Not enough data:** anything else.
-6. Important groups, such as refund requests, are checked separately so an average can’t hide them.
+6. Important groups, such as refund requests, are checked separately so an average can’t hide them. A question belongs to a group if either model's answer does, so groups need no extra labels.
 
 A tighter promise needs more examples:
 
@@ -185,7 +186,7 @@ Phases 1 and 2 can be built without spending money, as long as nothing is hosted
 
 | Need | Free way | Limit to respect |
 | --- | --- | --- |
-| Old model for testing | A local open model through Ollama | It stands in for a paid model; say so in results |
+| Old model for testing | An open model through Ollama, on Kaggle's free GPU | It stands in for a paid model; say so in results |
 | Training | Kaggle and Colab GPUs | Session and weekly limits, so keep models small |
 | Code, tests and downloads | Public GitHub repository and PyPI | Code must be public |
 | Website and docs | GitHub Pages | Static pages only |
@@ -194,7 +195,7 @@ Phases 1 and 2 can be built without spending money, as long as nothing is hosted
 
 **Rules**
 
-- Open the AWS account only when phase 2 starts, and stay on the Free plan.
+- Open the AWS account only when phase 2 starts, after milestone 2 has passed, and stay on the Free plan.
 - Never leave a model endpoint running. The demo starts, runs and deletes itself.
 - No paid API calls. Users bring their own keys.
 - If a step needs money, it waits until a customer or investor pays for it.
@@ -203,23 +204,23 @@ Phases 1 and 2 can be built without spending money, as long as nothing is hosted
 
 ## Milestones
 
-1. **Prove the idea.** Try the closest rivals, then run the carry-over test below on two public tasks. *Pass:* reusing past failures reaches the same score with at least 30% fewer training examples, and no important group gets worse.
-2. **Release the kit.** Publish the code, the demo and an honest results page. *Pass:* a stranger finishes the demo in under 30 minutes without help.
-3. **Find real users.** Share it where developers already discuss model shutdowns, and talk to at least 10 who try it. *Pass:* 10 people run it on their own data.
-4. **Ship the AWS install.** *Pass:* one command installs it, a deliberately bad model is blocked, and removal leaves nothing billing.
-5. **Turn use into a company.** *Pass:* 3 teams use it on a real task and one agrees to pay.
+1. **Test failure reuse. Done: failed.** On Banking77, random examples beat every blend containing the old model's failures, at every size up to 1,400. The claim is dropped.
+2. **Prove an owned model can match.** Run the owned-model test below. *Full pass:* the new model is within 3 points of the old one overall and within 5 points in every required group, and a deliberately bad model fails. If it passes overall and no required group fails, but a group has too little data, that group is unproven and stays on the old model. That is not a full pass.
+3. **Ship the AWS install.** Start only if milestone 2 passes overall and no required group fails. *Pass:* one command installs it, a deliberately bad model is blocked, and removal leaves nothing billing.
+4. **Release the kit.** Publish the code, the demo and an honest results page. *Pass:* a stranger finishes the demo in under 30 minutes without help.
+5. **Find real users.** Talk to at least 10 who try it. *Pass:* 10 people run it on their own data.
+6. **Turn use into a company.** *Pass:* 3 teams use it on a real task and one agrees to pay.
 
-Y Combinator’s Summer 2027 deadline is April 26, 2027. Apply if milestone 3 is done by then.
+Y Combinator's Summer 2027 deadline is April 26, 2027. Apply if milestone 5 is done by then.
 
-**The carry-over test**
+**The owned-model test**
 
-- Train small model A on a task and save its failures.
-- Train a newer model B two ways at several training sizes: on random examples only, and on a blend of half random examples and half A’s failures.
-- Training only on failures is ruled out, because B could get worse at ordinary requests.
-- Try blends of 25% and 75% failures too. Choose the best on a separate tuning set, never on the locked test set.
-- Repeat each run with 3 random seeds.
-- Report overall accuracy and accuracy on the weakest group.
-- If reuse doesn’t help, drop that claim. Continue only if users still want the full loop in their own account.
+- A free open model with a fixed prompt plays the old model on CLINC150.
+- A small classifier learns only from its recorded answers, never from true labels.
+- Both answer the same locked exam once, with a paired 95% range. The margin is 3 points overall and 5 points for each required group.
+- Checking only disagreements must give the same verdict as checking every true label.
+- Report speed and computing cost per 1,000 requests for both.
+- If the test fails, or the overall result is "not enough data", do not start AWS.
 
 ## Risks and open questions
 
@@ -236,4 +237,3 @@ Y Combinator’s Summer 2027 deadline is April 26, 2027. Apply if milestone 3 is
 **Open questions**
 
 - [ ] Is the name ModelHandoff free? PyPI and npm had no package with this name on December 25, 2026. GitHub and trademarks still need checking.
-- [ ] Which two public tasks go first? The starting suggestion is support-message sorting and PromiseCheck’s claim extraction.

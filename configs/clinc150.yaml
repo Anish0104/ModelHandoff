@@ -1,0 +1,108 @@
+# Settings for the owned-model test on CLINC150. The reasons are in docs/DECISIONS.md.
+name: clinc150
+
+data:
+  # Pinned to one commit. This version has 250 out-of-scope training questions, not 100.
+  base_url: https://raw.githubusercontent.com/clinc/oos-eval/828f8093932c8fe6ca7936c3d2e52903b1c523de/data
+  file: data_oos_plus
+  sha256: bfcca9ae515623541dc1983c94c4ed7cae9d26b42ae47d74b972e51bb6f7a21f
+  near_duplicate_threshold: 0.7
+  split_seed: 20261226
+  prompt_set: {per_intent: 3, out_of_scope: 50}
+  rehearsal_set: {per_intent: 5, out_of_scope: 50}
+  recorded_in_scope: 7250  # every out-of-scope training question is added to these
+
+verdict:
+  margin_points: 3
+  group_margin_points: 5
+  required_groups:  # areas are listed in clinc150_prompts.yaml
+    money_and_cards: {areas: [banking, credit_cards]}
+    out_of_scope: {answers: [out_of_scope]}
+
+# The bad model never sees a recorded answer with one of these labels.
+bad_model_blind_to:
+  - report_fraud
+  - report_lost_card
+  - freeze_account
+  - account_blocked
+  - transfer
+  - pay_bill
+  - card_declined
+  - pin_change
+  - damaged_card
+  - credit_limit_change
+
+old_model:
+  ollama:  # the official Linux build, checked against its published hash
+    version: 0.40.26
+    url: https://github.com/ollama/ollama/releases/download/v0.40.26/ollama-linux-amd64.tar.zst
+    sha256: af4d3fd9162092b20626fcf1c28903d45fffe4b32a58a10343121467122a802d
+  candidates:  # smallest first; all Apache 2.0
+    - name: qwen3.5:4b-q4_K_M
+      fingerprint: d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04
+    - name: gemma4:e4b-it-q4_K_M
+      fingerprint: dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c
+    - name: qwen3.5:9b-q4_K_M
+      fingerprint: 56671c2ab9385f9cfcb404638e32cd62d88e3501d44822208363c010179a3c90
+  options: {temperature: 0, seed: 0, num_ctx: 4096, num_predict: 24}
+  batch: 250  # answers saved and backed up together
+  timing: {warm_up: 5, seconds: 600, window_seconds: 120, max_median_seconds: 2.5}
+  choice: {max_invalid_percent: 5, min_in_scope_percent: 75, close_points: 2}
+  repeat_check: 100
+  # What `compare` chose. Later stages read choice.json and stop if it differs from this.
+  frozen:
+    model: gemma4:e4b-it-q4_K_M
+    fingerprint: dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c
+    ollama: 0.40.26
+    options: {temperature: 0, seed: 0, num_ctx: 4096, num_predict: 24}
+    prompt: descriptions
+    prompt_sha256: 1b7f4652f6be758cafd95a0daec3e86718f5384c44c4049cf644b4e8615d6d97
+
+new_model:
+  models:
+    bert:
+      name: google-bert/bert-base-uncased
+      revision: 86b5e0934494bd15c9632b12f734a8a67f723594
+      license: apache-2.0
+    modernbert:
+      name: answerdotai/ModernBERT-base
+      revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
+      license: apache-2.0
+  learning_rates: [5.0e-5, 1.0e-4, 2.0e-4]
+  official_seed: 0
+  other_seeds: [1, 2]
+  smaller_sizes:  # in recorded questions
+    - {questions: 1875, seeds: [0]}
+    - {questions: 3750, seeds: [0, 1, 2]}
+  # If mean agreement rises this much from the last smaller size to all of them, record the
+  # later questions and retrain once.
+  improvement_points: 1
+  training:
+    epochs: 10
+    batch_size: 16
+    max_tokens: 128
+    weight_decay: 0.01
+    warmup_fraction: 0.1
+    max_grad_norm: 1.0
+    max_steps: null
+
+rehearsal:
+  exam_mix: {in_scope: 4500, out_of_scope: 1000}  # the exam's published sizes
+  draws: 10000
+  seed: 0
+
+# --smoke uses canned answers instead of an LLM, and never touches the exam.
+smoke:
+  prompt_questions: 40
+  recorded_questions: 96
+  rehearsal_questions: 60
+  batch: 25
+  timing: {warm_up: 2, seconds: 1, window_seconds: 0.2, max_median_seconds: 2.5}
+  repeat_check: 10
+  later_questions: 24
+  learning_rates: [5.0e-5]
+  other_seeds: []
+  smaller_sizes: [{questions: 24, seeds: [0]}, {questions: 48, seeds: [0]}]
+  improvement_points: -100  # always triggered, so that path is tested too
+  max_steps: 2
+  draws: 200

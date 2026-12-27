@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "modelhandoff"
+version = "0.0.1"
+description = "Move a narrow AI task from a rented model to a small one you own, with evidence that quality held up."
+requires-python = ">=3.11"
+# Exact versions, chosen to match Kaggle's GPU image so little needs installing there.
+# environment.py reads this list and stops real runs if anything differs.
+dependencies = [
+    "huggingface-hub==1.33.0",
+    "numpy==2.1.3",
+    "pyyaml==6.0.3",
+    "safetensors==0.8.0",
+    "tokenizers==0.23.3",
+    "torch==2.11.0",
+    "transformers==5.20.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/modelhandoff"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

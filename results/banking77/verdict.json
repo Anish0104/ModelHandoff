@@ -1,0 +1,20 @@
+{
+ "result": "fail",
+ "reasons": [
+  "The blend never reached random's best score"
+ ],
+ "reference_size": 1400,
+ "target": 0.8331168831168831,
+ "matched_size": null,
+ "saving": null,
+ "random_matched_size": 1400,
+ "random_saving": 0.0,
+ "random_dips_above": [],
+ "dips_above": [],
+ "seed_differences": [],
+ "difference_range": null,
+ "same_size_differences": [],
+ "same_size_range": null,
+ "group_differences": {},
+ "groups_worse": []
+}

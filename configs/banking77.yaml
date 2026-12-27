@@ -1,0 +1,77 @@
+# Settings for the Banking77 carry-over test. The reasons are in docs/DECISIONS.md.
+name: banking77
+
+data:
+  # Pinned to one commit so the files can't change underneath us.
+  base_url: https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/57ec275d8078af65b7731c2a98be812d844a6d6b/banking_data
+  train_sha256: b06e26ac675513959a63135f11b94ea7786ed02da65db93a5650d8838cbc664b
+  test_sha256: d12d6e3bc4c3103966ae786dc435913c0c563dfa328f5a3646d0e62cfeeb474d
+  near_duplicate_threshold: 0.7
+  split_seed: 20261225
+  tuning_per_intent: 10
+  pool1_per_intent: 10
+
+models:
+  a:
+    name: google-bert/bert-base-uncased
+    revision: 86b5e0934494bd15c9632b12f734a8a67f723594
+    license: apache-2.0
+  b:
+    name: answerdotai/ModernBERT-base
+    revision: 8949b909ec900327062f0ebf497f51aef5e6f0c8
+    license: apache-2.0
+
+training:
+  epochs: 20
+  batch_size: 16
+  max_tokens: 128
+  weight_decay: 0.01
+  warmup_fraction: 0.1
+  max_grad_norm: 1.0
+  max_steps: null
+
+experiment:
+  seeds: [0, 1, 2]
+  top_size: 1400
+  number_of_sizes: 5
+  failure_shares: [0.25, 0.5, 0.75]
+
+pilot:
+  # The last two were added after the first three ran. See item 11 in docs/DECISIONS.md.
+  learning_rates: [2.0e-5, 5.0e-5, 1.0e-4, 2.0e-4, 4.0e-4]
+  seed: 100
+  b_size: 686
+
+verdict:
+  max_group_drop_points: 3
+  weakest_intents: 10
+  groups:
+    card_safety_and_fraud:
+      - lost_or_stolen_card
+      - lost_or_stolen_phone
+      - compromised_card
+      - card_swallowed
+      - pin_blocked
+      - card_payment_not_recognised
+      - cash_withdrawal_not_recognised
+      - direct_debit_payment_not_recognised
+    refunds_and_wrong_charges:
+      - request_refund
+      - Refund_not_showing_up
+      - reverted_card_payment?
+      - transaction_charged_twice
+      - extra_charge_on_statement
+      - wrong_amount_of_cash_received
+      - cancel_transfer
+      - top_up_reverted
+
+# --smoke replaces the settings above with these. It never touches the test set.
+smoke:
+  seeds: [0]
+  sizes: [96]
+  failure_shares: [0.5]
+  a_per_intent: 2
+  pool2_limit: 231
+  tuning_limit: 154
+  max_steps: 6
+  learning_rate: 5.0e-5
